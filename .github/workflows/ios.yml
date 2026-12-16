@@ -7,7 +7,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # 同时排两个 macOS 机型队列（Apple 芯片 / Intel），哪个先分到机器哪个来编
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -46,7 +52,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: k12_reader-unsigned-ipa
+          name: k12_reader-unsigned-ipa-${{ matrix.runner }}
           path: k12_reader-unsigned.ipa
           retention-days: 14
           compression-level: 0
