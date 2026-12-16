@@ -1,0 +1,1632 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../models/book.dart';
+import '../../services/annotation_store.dart';
+import '../../services/material_library.dart';
+import '../../theme/app_theme.dart';
+import '../pad/app_shell.dart';
+import 'annotation_layer.dart';
+
+const List<Color> _palette = <Color>[
+  Color(0xFF1B1F24),
+  Color(0xFFE5484D),
+  Color(0xFF2F6BFF),
+  Color(0xFF12A594),
+  Color(0xFFF5B301),
+  Color(0xFF8E4EC6),
+];
+
+/// 单页 / 双页的偏好键，记住上次的选择。
+const String _spreadKey = 'reader.spread';
+
+/// 阅读器：PDF 渲染 + 手写批注 + 上课模式。
+///
+/// - 单页 / 双页并排，双页接近 iPad 横屏比例，投屏时几乎铺满画面
+/// - 上课模式：隐藏状态栏与工具栏，只留干净页面
+class ReaderScreen extends StatefulWidget {
+  const ReaderScreen({
+    super.key,
+    required this.book,
+    required this.store,
+    this.initialPage = 1,
+  });
+
+  final Book book;
+  final AnnotationStore store;
+  final int initialPage;
+
+  @override
+  State<ReaderScreen> createState() => _ReaderScreenState();
+}
+
+class _ReaderScreenState extends State<ReaderScreen> {
+  PdfDocument? _doc;
+  String? _error;
+  late int _page = widget.initialPage;
+  double _zoom = 1.0;
+  ReaderTool _tool = ReaderTool.pen;
+  Color _color = _palette.first;
+
+  /// 照片材料的每页图像与尺寸。
+  final Map<int, Uint8List> _imageBytes = <int, Uint8List>{};
+  final Map<int, Size> _imageSizes = <int, Size>{};
+
+  final MaterialLibrary _materials = MaterialLibrary();
+
+  /// 双击放大用：记录最近一次布局的视口与内容尺寸。
+  Size _bodySize = Size.zero;
+  Size _contentSize = Size.zero;
+  Offset _doubleTapAt = Offset.zero;
+
+  /// 网课默认笔迹加粗：共享屏幕会压实细线，默认值按「看得清」而不是「好看」。
+  double _widthValue = 4.5;
+
+  late final bool _defaultFingerDrawing;
+  late bool _allowFingerDrawing;
+
+  /// 课本默认摊开成左右两页，像捧着书讲；照片材料仍然一页一张。
+  bool _spread = true;
+  bool _chromeVisible = true;
+
+  /// 底部悬浮细条是否展开成完整工具面板。
+  bool _panelOpen = false;
+
+  /// 左上角页码胶囊是否展开成顶栏（返回、页码、单双页、缩略图、全屏）。
+  bool _topOpen = false;
+
+  /// 底部缩略图胶片条（像幻灯片的浏览视图），翻到某页不用一页页点。
+  bool _stripOpen = false;
+  final ScrollController _stripScroll = ScrollController();
+  int _savedCount = 0;
+
+  final Map<int, GlobalKey<AnnotationLayerState>> _layerKeys =
+      <int, GlobalKey<AnnotationLayerState>>{};
+  final TransformationController _transform = TransformationController();
+
+  /// 横向轻扫累计位移，松手时判断要不要翻页。
+  double _swipeDx = 0;
+
+  /// 这轮手势最多同时几根手指，用来区分轻扫和捏合。
+  int _pointers = 1;
+
+  /// 用于进出阅读器时开关「全局墨迹层」，避免和 PDF 批注层抢笔。
+  AppShellController? _shell;
+  bool _inkBefore = true;
+
+  GlobalKey<AnnotationLayerState> _keyFor(int page) =>
+      _layerKeys.putIfAbsent(page, () => GlobalKey<AnnotationLayerState>());
+
+  AnnotationLayerState? get _currentLayer => _layerKeys[_page]?.currentState;
+
+  @override
+  void initState() {
+    super.initState();
+    _defaultFingerDrawing =
+        kIsWeb ||
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux;
+    _allowFingerDrawing = _defaultFingerDrawing;
+    _restoreSpread();
+    _open();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final AppShellController? shell = AppShellScope.maybeOf(context);
+      if (shell == null) {
+        return;
+      }
+      _shell = shell;
+      _inkBefore = shell.inkEnabled.value;
+      // 阅读器里用自己的 PDF 批注层，关掉全局红笔，避免一笔画两份。
+      shell.inkEnabled.value = false;
+      shell.penToggleVisible.value = false;
+      // 书库上画过的红笔也先收起来，别盖在课本上。
+      shell.inkVisible.value = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _shell?.inkEnabled.value = _inkBefore;
+    // 全局红笔只在阅读器里开，退出时保持关闭。
+    _shell?.penToggleVisible.value = false;
+    _shell?.inkVisible.value = false;
+    _shell = null;
+    _transform.dispose();
+    _stripScroll.dispose();
+    _doc?.dispose();
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: SystemUiOverlay.values,
+    );
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    setState(() {
+      _error = null;
+      _doc = null;
+    });
+    if (widget.book.isImage) {
+      await _openPhotos();
+      return;
+    }
+    try {
+      // 下载到自己教材库里的书读本地文件，随 App 打包的读 assets。
+      final String? localPath = widget.book.localPath;
+      final PdfDocument doc = (localPath != null && localPath.isNotEmpty)
+          ? await PdfDocument.openFile(localPath)
+          : await PdfDocument.openAsset(widget.book.file);
+      if (!mounted) {
+        await doc.dispose();
+        return;
+      }
+      setState(() {
+        _doc = doc;
+        _page = widget.initialPage.clamp(1, doc.pages.length);
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '$e');
+      }
+    }
+  }
+
+  /// 照片材料：把每页图片读进内存，顺便取到宽高比用于排版。
+  Future<void> _openPhotos() async {
+    final int count = widget.book.imagePaths?.length ?? 0;
+    final Map<int, Uint8List> bytes = <int, Uint8List>{};
+    final Map<int, Size> sizes = <int, Size>{};
+    for (var i = 1; i <= count; i++) {
+      final Uint8List? data = await _materials.readPage(widget.book, i);
+      if (data == null) {
+        continue;
+      }
+      bytes[i] = data;
+      sizes[i] = await _decodeSize(data);
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _imageBytes
+        ..clear()
+        ..addAll(bytes);
+      _imageSizes
+        ..clear()
+        ..addAll(sizes);
+      _page = widget.initialPage.clamp(1, count == 0 ? 1 : count);
+    });
+  }
+
+  static Future<Size> _decodeSize(Uint8List bytes) async {
+    try {
+      final ui.Codec codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 1400,
+      );
+      final ui.FrameInfo frame = await codec.getNextFrame();
+      final Size size = Size(
+        frame.image.width.toDouble(),
+        frame.image.height.toDouble(),
+      );
+      frame.image.dispose();
+      codec.dispose();
+      return size;
+    } catch (_) {
+      return const Size(3, 4);
+    }
+  }
+
+  int get _pageCount => widget.book.isImage
+      ? (widget.book.imagePaths?.length ?? 0)
+      : (_doc?.pages.length ?? 0);
+
+  /// 当前屏幕上显示几页。照片一页一张，不做双页并排。
+  int get _shownPages {
+    if (!_spread || _pageCount == 0 || widget.book.isImage) {
+      return 1;
+    }
+    return _page + 1 <= _pageCount ? 2 : 1;
+  }
+
+  void _goTo(int page) {
+    if (_pageCount == 0) {
+      return;
+    }
+    final int target = page.clamp(1, _pageCount);
+    if (target == _page) {
+      return;
+    }
+    setState(() {
+      _page = target;
+      _transform.value = Matrix4.identity();
+    });
+  }
+
+  void _step(int delta) => _goTo(_page + delta);
+
+  void _toggleSpread() {
+    setState(() {
+      _spread = !_spread;
+      // 双页时让左页落在奇数页上，才是书里「1-2、3-4」那种成对翻。
+      if (_spread && _page.isEven && _pageCount > 1) {
+        _page = (_page - 1).clamp(1, _pageCount);
+      }
+      _transform.value = Matrix4.identity();
+    });
+    SharedPreferences.getInstance().then(
+      (SharedPreferences prefs) => prefs.setBool(_spreadKey, _spread),
+    );
+  }
+
+  /// 记住上次选的是单页还是双页，下次打开沿用。
+  Future<void> _restoreSpread() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool? saved = prefs.getBool(_spreadKey);
+      if (saved != null && mounted) {
+        setState(() => _spread = saved);
+      }
+    } catch (_) {
+      // 读不到偏好就用默认值，不影响看书。
+    }
+  }
+
+  void _setChrome(bool visible) {
+    setState(() {
+      _chromeVisible = visible;
+      _panelOpen = false;
+      _topOpen = false;
+    });
+    // 上课模式顺带隐藏状态栏，避免投屏时把电量、时间一起给学生看。
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: visible ? SystemUiOverlay.values : <SystemUiOverlay>[],
+    );
+  }
+
+  Future<void> _confirmClear() async {
+    final AnnotationLayerState? layer = _currentLayer;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('清空本页批注'),
+        content: const Text('本页所有手写内容将被删除，可用「撤销」恢复。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      layer?.clear();
+    }
+  }
+
+  Future<void> _jumpToPage() async {
+    final TextEditingController controller = TextEditingController();
+    final int? target = await showDialog<int>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('跳转到页'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(hintText: '1 - $_pageCount'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(context).pop(int.tryParse(controller.text)),
+            child: const Text('跳转'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (target != null) {
+      _goTo(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _step(_spread ? 2 : 1),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _step(_spread ? -2 : -1),
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
+            _currentLayer?.undo(),
+        const SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          control: true,
+          shift: true,
+        ): () =>
+            _currentLayer?.redo(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          // 全屏时用纸白当底色，书页和背景连成一片，看着就是满屏。
+          backgroundColor: _chromeVisible
+              ? const Color(0xFFE7EAEF)
+              : Colors.white,
+          body: Stack(
+            children: <Widget>[
+              // 书页铺满整个画面，其他东西全部浮在上面。
+              Positioned.fill(
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        // 一落笔就把展开的面板/顶栏收回去，只留课本。
+                        onPointerDown: (_) => _closePopovers(),
+                        child: _buildBody(),
+                      ),
+                    ),
+                    if (_chromeVisible && _stripOpen) _buildSideStrip(),
+                  ],
+                ),
+              ),
+              if (_chromeVisible) ..._buildOverlays(),
+              if (!_chromeVisible)
+                // 明确给高度，Stack 里的定位和命中区域才对得上。
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 56,
+                  child: _buildHandle(),
+                ),
+              // 全屏时侧栏浮在页面右边，不压缩书页大小。
+              if (!_chromeVisible && _stripOpen)
+                Positioned(top: 0, right: 0, bottom: 0, child: _buildSideStrip(floating: true)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.error_outline, size: 44, color: Colors.redAccent),
+            const SizedBox(height: 10),
+            Text('打开失败：$_error'),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _open, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    if (widget.book.isImage) {
+      if (_imageBytes.isEmpty) {
+        return const Center(child: CircularProgressIndicator());
+      }
+    } else if (_doc == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    // 工具栏已经挪到上面去了，页面只需要一点呼吸边距。
+    final EdgeInsets pagePadding = _chromeVisible
+        ? const EdgeInsets.fromLTRB(10, 8, 10, 14)
+        : EdgeInsets.zero;
+
+    return Padding(
+      padding: pagePadding,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double ratio = _ratioOf(_page);
+          final int shown = _shownPages;
+          final double gap = shown > 1 ? 14 : 0;
+
+          double height = constraints.maxHeight;
+          double width = height * ratio;
+          double total = width * shown + gap * (shown - 1);
+          if (total > constraints.maxWidth) {
+            width = (constraints.maxWidth - gap * (shown - 1)) / shown;
+            height = width / ratio;
+            total = width * shown + gap * (shown - 1);
+          }
+          width *= _zoom;
+          height *= _zoom;
+          total *= _zoom;
+
+          // 双击放大要用到这两个尺寸。
+          _bodySize = Size(constraints.maxWidth, constraints.maxHeight);
+          _contentSize = Size(total, height);
+
+          return GestureDetector(
+            onDoubleTapDown: (TapDownDetails d) =>
+                _doubleTapAt = d.localPosition,
+            onDoubleTap: _handleDoubleTap,
+            child: InteractiveViewer(
+              transformationController: _transform,
+              // 只有「手」工具下画面才跟手拖；笔模式下单指一律留给书写。
+              panEnabled: _tool == ReaderTool.hand,
+              // 双指捏合随时可用，松手后折算成清晰重渲染。
+              scaleEnabled: true,
+              constrained: false,
+              // 变换锚点放左上角，双击定位的坐标计算才对得上。
+              alignment: Alignment.topLeft,
+              onInteractionStart: (ScaleStartDetails d) {
+                _swipeDx = 0;
+                _pointers = 1;
+              },
+              onInteractionUpdate: (ScaleUpdateDetails d) {
+                _pointers = d.pointerCount;
+                _swipeDx += d.focalPointDelta.dx;
+              },
+              onInteractionEnd: _handleInteractionEnd,
+              child: SizedBox(
+                width: math.max(total, constraints.maxWidth),
+                height: math.max(height, constraints.maxHeight),
+                child: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (var i = 0; i < shown; i++)
+                        Padding(
+                          padding: EdgeInsets.only(right: i == 0 ? gap : 0),
+                          child: _buildPage(_page + i, width, height),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 页面宽高比：PDF 取页面尺寸，照片取图片尺寸。
+  double _ratioOf(int page) {
+    if (widget.book.isImage) {
+      final Size? s = _imageSizes[page];
+      if (s == null || s.height == 0) {
+        return 3 / 4;
+      }
+      return s.width / s.height;
+    }
+    final PdfDocument? doc = _doc;
+    if (doc == null || page < 1 || page > doc.pages.length) {
+      return 3 / 4;
+    }
+    final PdfPage p = doc.pages[page - 1];
+    return p.width / p.height;
+  }
+
+  /// 双击：放大到点击处并居中；再双击还原。
+  ///
+  /// 走「布局放大」而不是视觉拉伸，页面会按放大后的尺寸重新渲染，
+  /// 所以放大后文字是清晰的而不是糊的。
+  void _handleDoubleTap() {
+    if (_zoom > 1.05) {
+      setState(() => _zoom = 1.0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _transform.value = Matrix4.identity();
+      });
+      return;
+    }
+    final Size vp = _bodySize;
+    final Size content = _contentSize;
+    if (vp.isEmpty || content.width <= 0 || content.height <= 0) {
+      return;
+    }
+    final double bw = math.max(content.width, vp.width);
+    final double bh = math.max(content.height, vp.height);
+    final double ox = (bw - content.width) / 2;
+    final double oy = (bh - content.height) / 2;
+    final double ux = ((_doubleTapAt.dx - ox) / content.width).clamp(0.0, 1.0);
+    final double uy = ((_doubleTapAt.dy - oy) / content.height).clamp(0.0, 1.0);
+
+    const double target = 2.4;
+    setState(() => _zoom = target);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final double cw = content.width * target;
+      final double ch = content.height * target;
+      final double nbw = math.max(cw, vp.width);
+      final double nbh = math.max(ch, vp.height);
+      final double nox = (nbw - cw) / 2;
+      final double noy = (nbh - ch) / 2;
+      double tx = vp.width / 2 - (ux * cw + nox);
+      double ty = vp.height / 2 - (uy * ch + noy);
+      tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
+      ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
+      _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
+    });
+  }
+
+  /// 手势收尾：先看是不是捏合缩放，再判断单指横滑要不要翻页。
+  void _handleInteractionEnd(ScaleEndDetails d) {
+    final double s = _transform.value.getMaxScaleOnAxis();
+    final double dx = _swipeDx;
+    final int pointers = _pointers;
+    _swipeDx = 0;
+    _pointers = 1;
+
+    // 有缩放：折算成布局缩放，页面重新渲染保持清晰。
+    if ((s - 1.0).abs() >= 0.08) {
+      _applyPinch(s);
+      return;
+    }
+    // 放大状态下的拖动就是平移，不动它。
+    if (_zoom > 1.05) {
+      return;
+    }
+    // 单指横滑：手模式下超过宽度 12% 就翻页。
+    final double w = _bodySize.width;
+    if (pointers <= 1 &&
+        _tool == ReaderTool.hand &&
+        w > 0 &&
+        dx.abs() > w * 0.12) {
+      if (dx < 0) {
+        _step(_spread ? 2 : 1);
+      } else {
+        _step(_spread ? -2 : -1);
+      }
+      return;
+    }
+    // 没翻页就把跟手的位移弹回原位。
+    _transform.value = Matrix4.identity();
+  }
+
+  /// 双指捏合松手：把视觉缩放折算成布局缩放，页面按新尺寸重渲染才不糊。
+  void _applyPinch(double s) {
+    final Matrix4 m = _transform.value;
+    final Size vp = _bodySize;
+    final Size content = _contentSize;
+    if (vp.isEmpty || content.width <= 0 || content.height <= 0) {
+      return;
+    }
+    final double bw = math.max(content.width, vp.width);
+    final double bh = math.max(content.height, vp.height);
+    final double ox = (bw - content.width) / 2;
+    final double oy = (bh - content.height) / 2;
+    final t3 = m.getTranslation();
+    final Offset c =
+        (Offset(vp.width / 2, vp.height / 2) - Offset(t3.x, t3.y)) / s;
+    final double ux = ((c.dx - ox) / content.width).clamp(0.0, 1.0);
+    final double uy = ((c.dy - oy) / content.height).clamp(0.0, 1.0);
+
+    final double next = (_zoom * s).clamp(1.0, 4.0);
+    setState(() => _zoom = next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final Size nc = _contentSize;
+      final double nbw = math.max(nc.width, vp.width);
+      final double nbh = math.max(nc.height, vp.height);
+      final double nox = (nbw - nc.width) / 2;
+      final double noy = (nbh - nc.height) / 2;
+      double tx = vp.width / 2 - (ux * nc.width + nox);
+      double ty = vp.height / 2 - (uy * nc.height + noy);
+      tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
+      ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
+      _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
+    });
+  }
+
+  Widget _buildPage(int pageNumber, double width, double height) {
+    final int page = pageNumber;
+    return SizedBox(
+      width: width,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.10),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (widget.book.isImage)
+              _buildPhoto(page)
+            else
+              PdfPageView(
+                document: _doc!,
+                pageNumber: page,
+                maximumDpi: 300,
+                backgroundColor: Colors.white,
+              ),
+            AnnotationLayer(
+              key: _keyFor(page),
+              bookId: widget.book.id,
+              page: page,
+              store: widget.store,
+              tool: _tool,
+              color: _color,
+              strokeWidth: _widthValue / 1000,
+              allowFingerDrawing: _allowFingerDrawing,
+              onSaved: () => setState(() => _savedCount++),
+              onChanged: () {
+                if (mounted) {
+                  setState(() {});
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPhoto(int page) {
+    final Uint8List? bytes = _imageBytes[page];
+    if (bytes == null) {
+      return const Center(
+        child: Text('这张照片读不出来', style: TextStyle(color: Colors.black45)),
+      );
+    }
+    // 页面框已按图片比例排好，这里填满即可，笔迹坐标才不会偏。
+    return Image.memory(
+      bytes,
+      fit: BoxFit.fill,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+    );
+  }
+
+/// 细条 / 面板 / 顶栏的展示顺序：常用工具排前面，常用的一眼能点到。
+  static const List<ReaderTool> _toolOrder = <ReaderTool>[
+    ReaderTool.hand,
+    ReaderTool.pen,
+    ReaderTool.eraser,
+    ReaderTool.highlighter,
+    ReaderTool.lasso,
+    ReaderTool.line,
+    ReaderTool.arrow,
+    ReaderTool.rect,
+    ReaderTool.circle,
+  ];
+
+  /// 一落笔就把展开的面板、顶栏收回去。
+  void _closePopovers() {
+    if (!_panelOpen && !_topOpen) {
+      return;
+    }
+    setState(() {
+      _panelOpen = false;
+      _topOpen = false;
+    });
+  }
+
+  /// 悬浮胶囊的统一材质：半透明白 + 轻微磨砂 + 一圈很淡的描边和投影。
+  Widget _glass({required Widget child, double radius = 24}) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 26,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 2,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.88),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+/// 浮在书页上的两处东西：左上角「⋯」小按钮（点开一排功能键）和顶部正中的工具条。
+  List<Widget> _buildOverlays() {
+    return <Widget>[
+      Positioned(
+        left: 12,
+        top: 8,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _buildCornerButton(),
+              if (_topOpen)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _buildMenuPanel(),
+                ),
+            ],
+          ),
+        ),
+      ),
+      // 右上角快捷钮：点一下弹出右侧整本缩略图（胶卷条）。展开时侧栏自己带「收起」，这里就不重复显示。
+      if (!_stripOpen)
+        Positioned(
+          right: 12,
+          top: 8,
+          child: SafeArea(
+            bottom: false,
+            child: _buildStripButton(),
+          ),
+        ),
+      // 工具条放在顶部正中间，原来显示页码的位置。
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 8,
+        child: SafeArea(
+          bottom: false,
+          child: Center(
+            child: _panelOpen ? _buildToolPanel() : _buildToolPill(),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// 左上角很淡的「⋯」：不显示页码，只做一个安静的入口，点一下展开/收起功能键。
+  Widget _buildCornerButton() {
+    return _glass(
+      radius: 18,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => setState(() {
+            _topOpen = !_topOpen;
+            _panelOpen = false;
+          }),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              _topOpen ? Icons.close : Icons.more_vert,
+              size: 18,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 右上角很淡的缩略图钮：不打开面板，一点就直接弹出右侧每页胶卷条。
+  Widget _buildStripButton() {
+    return _glass(
+      radius: 18,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            setState(() {
+              _topOpen = false;
+              _panelOpen = false;
+            });
+            _toggleStrip();
+          },
+          child: const SizedBox(
+            height: 36,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  '目录',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 点「⋯」后从左上角垂下的一排功能键：返回书库、单双页、缩略图、全屏。
+  Widget _buildMenuPanel() {
+    return _glass(
+      radius: 24,
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(width: 2),
+            _IconAction(
+              tooltip: '返回书库',
+              icon: Icons.arrow_back,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+            _IconAction(
+              tooltip: widget.book.isImage
+                  ? '照片不支持双页'
+                  : (_spread ? '单页' : '双页并排'),
+              icon: _spread ? Icons.crop_portrait : Icons.auto_stories_outlined,
+              onTap: widget.book.isImage ? null : _toggleSpread,
+            ),
+            _IconAction(
+              tooltip: _stripOpen ? '收起页面缩略图' : '页面缩略图（右侧）',
+              icon: Icons.view_sidebar_outlined,
+              onTap: _toggleStrip,
+            ),
+            _IconAction(
+              tooltip: '全屏（工具栏收起来，投屏时用）',
+              icon: Icons.fullscreen,
+              onTap: () => _setChrome(false),
+            ),
+            const SizedBox(width: 4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 平时写字时唯一的常驻条：手、笔、橡皮、荧光笔 + 当前颜色 + 撤销 + 展开。
+  Widget _buildToolPill() {
+    final AnnotationLayerState? layer = _currentLayer;
+    return _glass(
+      radius: 19,
+      child: SizedBox(
+        height: 38,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final ReaderTool tool in _toolOrder.take(4))
+                _ToolButton(
+                  tool: tool,
+                  selected: _tool == tool,
+                  compact: true,
+                  onTap: () => setState(() => _tool = tool),
+                ),
+              const _VDivider(compact: true),
+              _buildColorDot(),
+              const _VDivider(compact: true),
+              _IconAction(
+                tooltip: '撤销',
+                icon: Icons.undo,
+                compact: true,
+                onTap: (layer?.canUndo ?? false)
+                    ? () => _currentLayer?.undo()
+                    : null,
+              ),
+              _IconAction(
+                tooltip: '展开全部工具',
+                icon: Icons.keyboard_arrow_down,
+                compact: true,
+                onTap: () => setState(() {
+                  _panelOpen = true;
+                  _topOpen = false;
+                }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 细条上的当前颜色圆点，点一下展开色板和笔宽。
+  Widget _buildColorDot() {
+    return Tooltip(
+      message: '颜色 / 笔宽',
+      child: InkResponse(
+        radius: 16,
+        onTap: () => setState(() {
+          _panelOpen = true;
+          _topOpen = false;
+        }),
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Center(
+            child: Container(
+              width: 16,
+              height: 16,
+              decoration: BoxDecoration(
+                color: _color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.black.withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 展开后的完整面板：9 种工具、6 色、笔宽、撤销/重做/清空、防误触、收起。
+  Widget _buildToolPanel() {
+    final AnnotationLayerState? layer = _currentLayer;
+    return _glass(
+      radius: 28,
+      child: SizedBox(
+        height: 56,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final ReaderTool tool in _toolOrder)
+                _ToolButton(
+                  tool: tool,
+                  selected: _tool == tool,
+                  onTap: () => setState(() => _tool = tool),
+                ),
+              const _VDivider(),
+              for (final Color c in _palette)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => setState(() => _color = c),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _color == c ? AppTheme.accent : AppTheme.border,
+                          width: _color == c ? 3 : 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 104,
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 7,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 12,
+                    ),
+                  ),
+                  child: Slider(
+                    value: _widthValue,
+                    min: 1.5,
+                    max: 14,
+                    divisions: 25,
+                    onChanged: (double v) =>
+                        setState(() => _widthValue = v),
+                  ),
+                ),
+              ),
+              const _VDivider(),
+              if (layer?.hasSelection ?? false) ...<Widget>[
+                _IconAction(
+                  tooltip: '删除选中',
+                  icon: Icons.delete_outline,
+                  onTap: () => _currentLayer?.deleteSelected(),
+                ),
+                const _VDivider(),
+              ],
+              _IconAction(
+                tooltip: '撤销',
+                icon: Icons.undo,
+                onTap: (layer?.canUndo ?? false)
+                    ? () => _currentLayer?.undo()
+                    : null,
+              ),
+              _IconAction(
+                tooltip: '重做',
+                icon: Icons.redo,
+                onTap: (layer?.canRedo ?? false)
+                    ? () => _currentLayer?.redo()
+                    : null,
+              ),
+              _IconAction(
+                tooltip: '清空本页',
+                icon: Icons.layers_clear_outlined,
+                onTap: (layer?.isEmpty ?? true) ? null : _confirmClear,
+              ),
+              _IconAction(
+                tooltip: _allowFingerDrawing ? '已允许手指/鼠标书写' : '仅触控笔书写',
+                icon: _allowFingerDrawing
+                    ? Icons.touch_app
+                    : Icons.do_not_touch_outlined,
+                onTap: () =>
+                    setState(() => _allowFingerDrawing = !_allowFingerDrawing),
+              ),
+              const _VDivider(),
+              _IconAction(
+                tooltip: '收起面板',
+                icon: Icons.keyboard_arrow_up,
+                onTap: () => setState(() => _panelOpen = false),
+              ),
+              const _VDivider(),
+              _IconAction(
+                tooltip: _stripOpen ? '收起页面缩略图' : '页面缩略图（右侧胶卷条）',
+                icon: Icons.view_sidebar_outlined,
+                active: _stripOpen,
+                onTap: _toggleStrip,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- 右侧竖排缩略图：像幻灯片浏览那样一眼选页 ----------------
+
+  // 竖排页面缩略图：宽度固定，缩略图 4:3 竖版比例。
+  static const double _sideStripW = 152;
+  static const double _sideThumbW = 116;
+  static const double _sideThumbH = 155;
+  static const double _sideItemH = 190;
+
+  void _toggleStrip() {
+    if (_stripOpen) {
+      setState(() => _stripOpen = false);
+    } else {
+      _openStrip();
+    }
+  }
+
+  void _openStrip() {
+    if (_pageCount == 0) {
+      return;
+    }
+    setState(() => _stripOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollStripTo(_page),
+    );
+  }
+
+  /// 把缩略图列表滚到某页附近，上下都留空，方便接着翻。
+  void _scrollStripTo(int page) {
+    if (!_stripScroll.hasClients) {
+      return;
+    }
+    final double vp = _stripScroll.position.viewportDimension;
+    final double target = (page - 1) * _sideItemH - vp / 2 + _sideItemH / 2;
+    _stripScroll.jumpTo(
+      target.clamp(0.0, _stripScroll.position.maxScrollExtent),
+    );
+  }
+
+  /// 当前页落在第几个单元里（在第一个单元封面之前返回 -1）。
+  int get _unitIndex {
+    final List<BookUnit> us = widget.book.units;
+    int idx = -1;
+    for (int i = 0; i < us.length; i++) {
+      if (_page >= us[i].page) {
+        idx = i;
+      } else {
+        break;
+      }
+    }
+    return idx;
+  }
+
+  Widget _buildUnitRow() {
+    final int cur = _unitIndex;
+    final int? wordsPage = widget.book.wordsPage;
+    final bool hasWords =
+        wordsPage != null && wordsPage >= 1 && wordsPage <= _pageCount;
+    // 翻到书末单词表那一截时，单元胶囊都不点亮，改亮「单词表」。
+    final bool inWords = hasWords && _page >= wordsPage;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
+      // 不横向滚动：放不下就自动折行，单元和单词表一眼全能看到。
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: <Widget>[
+          for (int i = 0; i < widget.book.units.length; i++)
+            _buildUnitPill(widget.book.units[i], i == cur && !inWords),
+          if (hasWords) _buildWordsPill(wordsPage),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUnitPill(BookUnit u, bool active) {
+    return Tooltip(
+      message: '${u.label}  ${u.title}（第 ${u.page} 页）',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          _goTo(u.page);
+          _scrollStripTo(u.page);
+        },
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          decoration: BoxDecoration(
+            color: active ? AppTheme.accent : AppTheme.surface,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: active ? AppTheme.accent : AppTheme.border,
+            ),
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              u.shortLabel,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? Colors.white : AppTheme.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 接在单元胶囊后面的「单词表」：一下跳到书末的单元词汇表。
+  Widget _buildWordsPill(int page) {
+    final bool active = _page >= page;
+    final Color fg = active ? Colors.white : AppTheme.accent;
+    return Tooltip(
+      message: '单词表（第 $page 页）',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          _goTo(page);
+          _scrollStripTo(page);
+        },
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: active
+                ? AppTheme.accent
+                : AppTheme.accent.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: active
+                  ? AppTheme.accent
+                  : AppTheme.accent.withValues(alpha: 0.30),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.menu_book_outlined, size: 13, color: fg),
+              const SizedBox(width: 3),
+              Text(
+                '单词表',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 侧栏常驻时不关，全屏浮着的时候点完自动收，免得挡住书页。
+  void _pickPage(int page) {
+    _goTo(page);
+    if (!_chromeVisible) {
+      setState(() => _stripOpen = false);
+    }
+  }
+
+  Widget _buildSideStrip({bool floating = false}) {
+    return Container(
+      width: _sideStripW,
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withValues(alpha: floating ? 0.95 : 1.0),
+        border: const Border(left: BorderSide(color: AppTheme.border)),
+        boxShadow: floating
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 22,
+                  offset: const Offset(-6, 0),
+                ),
+              ]
+            : null,
+      ),
+      child: SafeArea(
+        top: !floating,
+        bottom: !floating,
+        child: Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+              child: Row(
+                children: <Widget>[
+                  const Text(
+                    '页面',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$_pageCount 页',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '输入页码',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _jumpToPage,
+                    icon: const Icon(Icons.keyboard_outlined, size: 16),
+                  ),
+                  IconButton(
+                    tooltip: '收起',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _stripOpen = false),
+                    icon: const Icon(Icons.chevron_right, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            // 人教版新版教材带单元目录，一行胶囊直接跳到某个 Unit。
+            if (widget.book.units.isNotEmpty) _buildUnitRow(),
+            Expanded(
+              child: ScrollConfiguration(
+                // 手指、鼠标、Apple Pencil 都能拖着滑，不用只认手指。
+                behavior: const _DragScrollBehavior(),
+                child: ListView.builder(
+                  controller: _stripScroll,
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+                  itemExtent: _sideItemH,
+                  itemCount: _pageCount,
+                  itemBuilder: (BuildContext context, int index) =>
+                      _buildStripItem(index + 1),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStripItem(int page) {
+    final bool active = page >= _page && page < _page + _shownPages;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _pickPage(page),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: _sideThumbW,
+            height: _sideThumbH,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: active ? AppTheme.accent : AppTheme.border,
+                width: active ? 2 : 1,
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.07),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: _buildThumb(page),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '$page',
+            style: TextStyle(
+              fontSize: 11,
+              color: active ? AppTheme.accent : AppTheme.textSecondary,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildThumb(int page) {
+    if (widget.book.isImage) {
+      final Uint8List? bytes = _imageBytes[page];
+      if (bytes == null) {
+        return const SizedBox.shrink();
+      }
+      return Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        cacheWidth: 220,
+        gaplessPlayback: true,
+      );
+    }
+    final PdfDocument? doc = _doc;
+    if (doc == null) {
+      return const SizedBox.shrink();
+    }
+    // 只渲染拇指大小，100 页也不会把内存顶满。
+    return PdfPageView(
+      document: doc,
+      pageNumber: page,
+      maximumDpi: 110,
+      backgroundColor: Colors.white,
+    );
+  }
+
+  /// 全屏时贴在底部的极简控制条：翻页、页码、选页、退出全屏。
+  Widget _buildHandle() {
+    final int endPage = math.min(_page + _shownPages - 1, _pageCount);
+    final String pageLabel = _shownPages > 1 ? '$_page-$endPage' : '$_page';
+    final bool canPrev = _page > 1;
+    final bool canNext = endPage < _pageCount;
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: AppTheme.surface.withValues(alpha: 0.80),
+          borderRadius: BorderRadius.circular(19),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _fsAction(
+              icon: Icons.chevron_left,
+              onTap: canPrev ? () => _step(_spread ? -2 : -1) : null,
+            ),
+            // 页码只显示、不响应点击，免得讲课时笔尖扫到弹出跳页框。
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                '$pageLabel / $_pageCount',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+            _fsAction(
+              icon: Icons.chevron_right,
+              onTap: canNext ? () => _step(_spread ? 2 : 1) : null,
+            ),
+            _fsAction(
+              icon: Icons.view_carousel_outlined,
+              onTap: _pageCount == 0 ? null : _openStrip,
+            ),
+            Container(
+              width: 1,
+              height: 16,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              color: AppTheme.border,
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _setChrome(true),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.fullscreen_exit,
+                      size: 15,
+                      color: AppTheme.textSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '退出全屏',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fsAction({required IconData icon, required VoidCallback? onTap}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        width: 40,
+        height: 38,
+        child: Icon(
+          icon,
+          size: 22,
+          color: onTap == null
+              ? AppTheme.textSecondary.withValues(alpha: 0.28)
+              : AppTheme.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.tool,
+    required this.selected,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final ReaderTool tool;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// 细条上用的小号按钮（32×32），展开面板里仍是 40×40。
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final double side = compact ? 32 : 40;
+    final double radius = compact ? 9 : 11;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 0.5 : 1),
+      child: Tooltip(
+        message: tool.label,
+        child: Material(
+          color: selected ? AppTheme.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(radius),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(radius),
+            onTap: onTap,
+            child: SizedBox(
+              width: side,
+              height: side,
+              child: Icon(
+                tool.icon,
+                size: compact ? 18 : 20,
+                color: selected ? Colors.white : AppTheme.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IconAction extends StatelessWidget {
+  const _IconAction({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.active = false,
+    this.compact = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  /// 打开状态高亮（比如右侧胶卷条正展开时）。
+  final bool active;
+
+  /// 细条上的小号按钮（30×30）。
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: compact ? EdgeInsets.zero : null,
+      constraints: compact
+          ? const BoxConstraints.tightFor(width: 30, height: 30)
+          : null,
+      onPressed: onTap,
+      icon: Icon(
+        icon,
+        size: compact ? 18 : 20,
+        color: active
+            ? AppTheme.accent
+            : (onTap == null
+                ? AppTheme.textSecondary.withValues(alpha: 0.4)
+                : null),
+      ),
+    );
+  }
+}
+
+class _VDivider extends StatelessWidget {
+  const _VDivider({this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 1,
+    height: compact ? 16 : 24,
+    margin: EdgeInsets.symmetric(horizontal: compact ? 5 : 8),
+    color: AppTheme.border,
+  );
+}
+
+/// 缩略图条专用：手指、鼠标、笔尖都能拖动滚动。
+class _DragScrollBehavior extends MaterialScrollBehavior {
+  const _DragScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+  };
+}

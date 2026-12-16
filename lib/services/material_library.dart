@@ -1,0 +1,139 @@
+import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/book.dart';
+import 'material_storage.dart';
+import 'scan_enhancer.dart';
+
+/// 照片材料：把相机拍的照片 / 相册里的图挂到一本「书」上，好让阅读器直接在图上写字。
+class MaterialLibrary {
+  MaterialLibrary({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+
+  final ImagePicker _picker;
+
+  /// 能不能直接调相机。
+  /// 网页版在 iPad / 手机上同样可用：image_picker 的 web 实现会给文件选择器带上
+  /// capture="environment"，点开就是系统相机；桌面浏览器没有相机，只留相册。
+  static bool get cameraAvailable =>
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android;
+
+  /// 相册多选。
+  Future<List<XFile>> pickFromGallery() async {
+    return _picker.pickMultiImage(imageQuality: 92, maxWidth: 2800);
+  }
+
+  /// 相机直拍。
+  Future<XFile?> takePhoto() async {
+    return _picker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 92,
+      maxWidth: 2800,
+    );
+  }
+
+  /// 把选好的照片存成材料。
+  ///
+  /// [merge] 为真时全部照片合成一份（按顺序翻页），为假时每张各成一份。
+  /// 返回新建的材料（合成时 1 份，独立时 N 份）。
+  Future<List<Book>> saveAsMaterials({
+    required List<XFile> files,
+    required String title,
+    required bool merge,
+  }) async {
+    if (files.isEmpty) {
+      return <Book>[];
+    }
+    final MaterialStorage storage = MaterialStorage.instance;
+    final List<Map<String, Object?>> index = await storage.loadIndex();
+    final List<Book> created = <Book>[];
+    final int stamp = DateTime.now().millisecondsSinceEpoch;
+
+    Future<Book> writeOne(List<XFile> group, String name, String id) async {
+      final List<String> locators = <String>[];
+      for (var i = 0; i < group.length; i++) {
+        Uint8List bytes = await group[i].readAsBytes();
+        String ext = _extOf(group[i].name);
+        // 拍完直接用成扫描件：自动裁正、去阴影、转黑白。
+        // 识别不出纸张时返回 null，就按原图存，不丢内容。
+        final Uint8List? scanned = await compute(ScanEnhancer.run, bytes);
+        if (scanned != null && scanned.isNotEmpty) {
+          bytes = scanned;
+          ext = 'png';
+        }
+        locators.add(await storage.saveImage(id, i + 1, bytes, ext));
+      }
+      final Map<String, Object?> item = <String, Object?>{
+        'id': id,
+        'title': name,
+        'images': locators,
+        'importedAt': stamp,
+      };
+      index.add(item);
+      return Book.fromImported(item);
+    }
+
+    if (merge) {
+      final String id = 'mat_$stamp';
+      created.add(await writeOne(files, title, id));
+    } else {
+      for (var i = 0; i < files.length; i++) {
+        final String id = 'mat_${stamp}_$i';
+        final String name = files.length == 1 ? title : '$title (${i + 1})';
+        created.add(await writeOne(<XFile>[files[i]], name, id));
+      }
+    }
+    await storage.saveIndex(index);
+    return created;
+  }
+
+  /// 读取所有材料，按导入时间倒序。
+  Future<List<Book>> loadMaterials() async {
+    final List<Map<String, Object?>> index = await MaterialStorage.instance
+        .loadIndex();
+    final List<Book> books = <Book>[];
+    for (final Map<String, Object?> item in index) {
+      try {
+        books.add(Book.fromImported(item));
+      } catch (_) {
+        // 单条坏了跳过，不影响其它材料。
+      }
+    }
+    books.sort(
+      (Book a, Book b) => (b.importedAt ?? 0).compareTo(a.importedAt ?? 0),
+    );
+    return books;
+  }
+
+  Future<void> delete(Book book) async {
+    final MaterialStorage storage = MaterialStorage.instance;
+    final List<Map<String, Object?>> index = await storage.loadIndex();
+    index.removeWhere((Map<String, Object?> e) => e['id'] == book.id);
+    await storage.saveIndex(index);
+    await storage.deleteMaterial(book.id);
+  }
+
+  Future<Uint8List?> readPage(Book book, int page) async {
+    final List<String>? paths = book.imagePaths;
+    if (paths == null || page < 1 || page > paths.length) {
+      return null;
+    }
+    return MaterialStorage.instance.readImage(paths[page - 1]);
+  }
+
+  static String _extOf(String name) {
+    final String ext = p.extension(name).replaceFirst('.', '').toLowerCase();
+    if (ext == 'png' || ext == 'webp' || ext == 'heic') {
+      return ext;
+    }
+    return 'jpg';
+  }
+}
+
+/// 默认标题：试卷 12-15 18:32
+String defaultMaterialTitle([DateTime? now]) {
+  final DateTime t = now ?? DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '试卷 ${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+}

@@ -1,0 +1,742 @@
+{
+  "version": 3,
+  "generatedBy": "tool/bundle_final.ps1",
+  "note": "人教版英语：小学 8 册 + 初中 5 册随 App 打包；高中 7 册来自 GitHub 开源教材库（TapXWorld/ChinaTextbook），用时点一下下载。数学当前为占位样本。",
+  "source": {
+    "name": "ChinaTextbook",
+    "repo": "https://github.com/TapXWorld/ChinaTextbook",
+    "rawBase": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master"
+  },
+  "books": [
+    {
+      "id": "yy_p3u_pep_text",
+      "title": "英语 三年级上册",
+      "stage": "primary",
+      "grade": 3,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_p3u_pep_text.pdf",
+      "pages": 100,
+      "bytes": 42438549,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1212001301245/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "Making friends",
+          "page": 7
+        },
+        {
+          "label": "Unit 2",
+          "title": "Different families",
+          "page": 19
+        },
+        {
+          "label": "Unit 3",
+          "title": "Our animal friends",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Plants around us",
+          "page": 43
+        },
+        {
+          "label": "Unit 5",
+          "title": "The colourful world",
+          "page": 55
+        },
+        {
+          "label": "Unit 6",
+          "title": "Useful numbers",
+          "page": 67
+        }
+      ],
+      "wordsPage": 89,
+      "cover": "assets/covers/yy_p3u_pep_text.jpg"
+    },
+    {
+      "id": "yy_p3d_pep_text",
+      "title": "英语 三年级下册",
+      "stage": "primary",
+      "grade": 3,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_p3d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 8861448,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E4%B8%89%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E4%B8%89%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_p3d_pep_text.jpg"
+    },
+    {
+      "id": "yy_p4u_pep_text",
+      "title": "英语 四年级上册",
+      "stage": "primary",
+      "grade": 4,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_p4u_pep_text.pdf",
+      "pages": 96,
+      "bytes": 42029062,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1212001401255/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "Helping at home",
+          "page": 7
+        },
+        {
+          "label": "Unit 2",
+          "title": "My friends",
+          "page": 19
+        },
+        {
+          "label": "Unit 3",
+          "title": "Places we live in",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Helping in the community",
+          "page": 43
+        },
+        {
+          "label": "Unit 5",
+          "title": "The weather and us",
+          "page": 55
+        },
+        {
+          "label": "Unit 6",
+          "title": "Changing for the seasons",
+          "page": 67
+        }
+      ],
+      "wordsPage": 86,
+      "cover": "assets/covers/yy_p4u_pep_text.jpg"
+    },
+    {
+      "id": "yy_p4d_pep_text",
+      "title": "英语 四年级下册",
+      "stage": "primary",
+      "grade": 4,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_p4d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 9532806,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E5%9B%9B%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E5%9B%9B%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_p4d_pep_text.jpg"
+    },
+    {
+      "id": "yy_p5u_pep_text",
+      "title": "英语 五年级上册",
+      "stage": "primary",
+      "grade": 5,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_p5u_pep_text.pdf",
+      "pages": 96,
+      "bytes": 42765370,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1212001501255/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "Different friends",
+          "page": 7
+        },
+        {
+          "label": "Unit 2",
+          "title": "My feelings",
+          "page": 19
+        },
+        {
+          "label": "Unit 3",
+          "title": "Work and play",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Healthy habits",
+          "page": 43
+        },
+        {
+          "label": "Unit 5",
+          "title": "Food we eat",
+          "page": 55
+        },
+        {
+          "label": "Unit 6",
+          "title": "Nature and us",
+          "page": 67
+        }
+      ],
+      "wordsPage": 86,
+      "cover": "assets/covers/yy_p5u_pep_text.jpg"
+    },
+    {
+      "id": "yy_p5d_pep_text",
+      "title": "英语 五年级下册",
+      "stage": "primary",
+      "grade": 5,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_p5d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 9420980,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E4%BA%94%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E4%BA%94%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_p5d_pep_text.jpg"
+    },
+    {
+      "id": "yy_p6u_pep_text",
+      "title": "英语 六年级上册",
+      "stage": "primary",
+      "grade": 6,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_p6u_pep_text.pdf",
+      "pages": 100,
+      "bytes": 46108839,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1212001601265/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "Amazing places",
+          "page": 7
+        },
+        {
+          "label": "Unit 2",
+          "title": "Getting together",
+          "page": 19
+        },
+        {
+          "label": "Unit 3",
+          "title": "Healthy life",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Managing money well",
+          "page": 43
+        },
+        {
+          "label": "Unit 5",
+          "title": "Exploring space",
+          "page": 55
+        },
+        {
+          "label": "Unit 6",
+          "title": "Energy, nature and us",
+          "page": 67
+        }
+      ],
+      "wordsPage": 87,
+      "cover": "assets/covers/yy_p6u_pep_text.jpg"
+    },
+    {
+      "id": "yy_p6d_pep_text",
+      "title": "英语 六年级下册",
+      "stage": "primary",
+      "grade": 6,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_p6d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 8525157,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E5%85%AD%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%B0%8F%E5%AD%A6/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88%EF%BC%88PEP%EF%BC%89%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%EF%BC%88%E4%B8%BB%E7%BC%96%EF%BC%9A%E5%90%B4%E6%AC%A3%EF%BC%89/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%EF%BC%88%E4%B8%89%E5%B9%B4%E7%BA%A7%E8%B5%B7%E7%82%B9%EF%BC%89%E5%85%AD%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_p6d_pep_text.jpg"
+    },
+    {
+      "id": "yy_j7u_pep_text",
+      "title": "英语 七年级上册",
+      "stage": "junior",
+      "grade": 7,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_j7u_pep_text.pdf",
+      "pages": 140,
+      "bytes": 66275819,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1312001101241/mobile/index.html",
+      "units": [
+        {
+          "label": "Starter 1",
+          "title": "Hello!",
+          "page": 11
+        },
+        {
+          "label": "Starter 2",
+          "title": "Keep Tidy!",
+          "page": 17
+        },
+        {
+          "label": "Starter 3",
+          "title": "Welcome!",
+          "page": 23
+        },
+        {
+          "label": "Unit 1",
+          "title": "You and Me",
+          "page": 29
+        },
+        {
+          "label": "Unit 2",
+          "title": "We're Family!",
+          "page": 37
+        },
+        {
+          "label": "Unit 3",
+          "title": "My School",
+          "page": 45
+        },
+        {
+          "label": "Unit 4",
+          "title": "My Favourite Subject",
+          "page": 53
+        },
+        {
+          "label": "Unit 5",
+          "title": "Fun Clubs",
+          "page": 61
+        },
+        {
+          "label": "Unit 6",
+          "title": "A Day in the Life",
+          "page": 69
+        },
+        {
+          "label": "Unit 7",
+          "title": "Happy Birthday!",
+          "page": 77
+        }
+      ],
+      "wordsPage": 116,
+      "cover": "assets/covers/yy_j7u_pep_text.jpg"
+    },
+    {
+      "id": "yy_j7d_pep_text",
+      "title": "英语 七年级下册",
+      "stage": "junior",
+      "grade": 7,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_j7d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 17821241,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%88%9D%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E4%B8%83%E5%B9%B4%E7%BA%A7/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E4%B8%83%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%88%9D%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E4%B8%83%E5%B9%B4%E7%BA%A7/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E4%B8%83%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_j7d_pep_text.jpg"
+    },
+    {
+      "id": "yy_j8u_pep_text",
+      "title": "英语 八年级上册",
+      "stage": "junior",
+      "grade": 8,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_j8u_pep_text.pdf",
+      "pages": 150,
+      "bytes": 76681302,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1312001201251/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "Happy Holiday",
+          "page": 11
+        },
+        {
+          "label": "Unit 2",
+          "title": "Home Sweet Home",
+          "page": 21
+        },
+        {
+          "label": "Unit 3",
+          "title": "Same or Different?",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Amazing Plants and Animals",
+          "page": 41
+        },
+        {
+          "label": "Unit 5",
+          "title": "What a Delicious Meal!",
+          "page": 51
+        },
+        {
+          "label": "Unit 6",
+          "title": "Plan for Yourself",
+          "page": 61
+        },
+        {
+          "label": "Unit 7",
+          "title": "When Tomorrow Comes",
+          "page": 71
+        },
+        {
+          "label": "Unit 8",
+          "title": "Let's Communicate!",
+          "page": 81
+        }
+      ],
+      "wordsPage": 121,
+      "cover": "assets/covers/yy_j8u_pep_text.jpg"
+    },
+    {
+      "id": "yy_j8d_pep_text",
+      "title": "英语 八年级下册",
+      "stage": "junior",
+      "grade": 8,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "下册",
+      "file": "assets/books/yy_j8d_pep_text.pdf",
+      "pages": 0,
+      "bytes": 18208880,
+      "source": "bundled",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E5%88%9D%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E5%85%AB%E5%B9%B4%E7%BA%A7/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%85%AB%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E5%88%9D%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E5%85%AB%E5%B9%B4%E7%BA%A7/%E4%B9%89%E5%8A%A1%E6%95%99%E8%82%B2%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%85%AB%E5%B9%B4%E7%BA%A7%E4%B8%8B%E5%86%8C.pdf",
+      "cover": "assets/covers/yy_j8d_pep_text.jpg"
+    },
+    {
+      "id": "yy_j9_pep_text",
+      "title": "英语 九年级上册",
+      "stage": "junior",
+      "grade": 9,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/yy_j9_pep_text.pdf",
+      "pages": 142,
+      "bytes": 78337585,
+      "source": "bundled",
+      "url": "https://jc.pep.com.cn/",
+      "pageUrl": "https://book.pep.com.cn/1312001301261/mobile/index.html",
+      "units": [
+        {
+          "label": "Unit 1",
+          "title": "The Changing World",
+          "page": 11
+        },
+        {
+          "label": "Unit 2",
+          "title": "Inspiring People",
+          "page": 21
+        },
+        {
+          "label": "Unit 3",
+          "title": "Smart Learning",
+          "page": 31
+        },
+        {
+          "label": "Unit 4",
+          "title": "Our Memory",
+          "page": 41
+        },
+        {
+          "label": "Unit 5",
+          "title": "Power of Ideas",
+          "page": 51
+        },
+        {
+          "label": "Unit 6",
+          "title": "Beyond Earth",
+          "page": 61
+        },
+        {
+          "label": "Unit 7",
+          "title": "Feel the Rhythm",
+          "page": 71
+        },
+        {
+          "label": "Unit 8",
+          "title": "More than a Game",
+          "page": 81
+        }
+      ],
+      "wordsPage": 117,
+      "cover": "assets/covers/yy_j9_pep_text.jpg"
+    },
+    {
+      "id": "yy_sbx1_pep_text",
+      "title": "英语 必修第一册",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "必修一",
+      "file": "",
+      "pages": 0,
+      "bytes": 14704146,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%80%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%80%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sbx2_pep_text",
+      "title": "英语 必修第二册",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "必修二",
+      "file": "",
+      "pages": 0,
+      "bytes": 14270612,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%BA%8C%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%BA%8C%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sbx3_pep_text",
+      "title": "英语 必修第三册",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "必修三",
+      "file": "",
+      "pages": 0,
+      "bytes": 14202806,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%89%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%89%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sxbx1_pep_text",
+      "title": "英语 选择性必修第一册",
+      "stage": "senior",
+      "grade": 11,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "选必一",
+      "file": "",
+      "pages": 0,
+      "bytes": 12809514,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%80%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%80%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sxbx2_pep_text",
+      "title": "英语 选择性必修第二册",
+      "stage": "senior",
+      "grade": 11,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "选必二",
+      "file": "",
+      "pages": 0,
+      "bytes": 9968316,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%BA%8C%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%BA%8C%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sxbx3_pep_text",
+      "title": "英语 选择性必修第三册",
+      "stage": "senior",
+      "grade": 12,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "选必三",
+      "file": "",
+      "pages": 0,
+      "bytes": 12684455,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%89%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E4%B8%89%E5%86%8C.pdf"
+    },
+    {
+      "id": "yy_sxbx4_pep_text",
+      "title": "英语 选择性必修第四册",
+      "stage": "senior",
+      "grade": 12,
+      "edition": "人教版",
+      "subject": "英语",
+      "type": "textbook",
+      "volume": "选必四",
+      "file": "",
+      "pages": 0,
+      "bytes": 12330614,
+      "source": "remote",
+      "url": "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E5%9B%9B%E5%86%8C.pdf",
+      "pageUrl": "https://github.com/TapXWorld/ChinaTextbook/blob/master/%E9%AB%98%E4%B8%AD/%E8%8B%B1%E8%AF%AD/%E4%BA%BA%E6%95%99%E7%89%88-%E4%BA%BA%E6%B0%91%E6%95%99%E8%82%B2%E5%87%BA%E7%89%88%E7%A4%BE/%E6%99%AE%E9%80%9A%E9%AB%98%E4%B8%AD%E6%95%99%E7%A7%91%E4%B9%A6%C2%B7%E8%8B%B1%E8%AF%AD%E9%80%89%E6%8B%A9%E6%80%A7%E5%BF%85%E4%BF%AE%20%E7%AC%AC%E5%9B%9B%E5%86%8C.pdf"
+    },
+    {
+      "id": "p3_sx_pep_text",
+      "title": "数学 三年级上册",
+      "stage": "primary",
+      "grade": 3,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/p3_sx_pep_text.pdf",
+      "pages": 12,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "p3_sx_pep_work",
+      "title": "数学 三年级练习册",
+      "stage": "primary",
+      "grade": 3,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "workbook",
+      "volume": "全一册",
+      "file": "assets/books/p3_sx_pep_work.pdf",
+      "pages": 8,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "p3_sx_pep_exam",
+      "title": "数学 三年级测试卷",
+      "stage": "primary",
+      "grade": 3,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "exam",
+      "volume": "全一册",
+      "file": "assets/books/p3_sx_pep_exam.pdf",
+      "pages": 6,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "j8_sx_pep_text",
+      "title": "数学 八年级上册",
+      "stage": "junior",
+      "grade": 8,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "textbook",
+      "volume": "上册",
+      "file": "assets/books/j8_sx_pep_text.pdf",
+      "pages": 12,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "j8_sx_pep_work",
+      "title": "数学 八年级练习册",
+      "stage": "junior",
+      "grade": 8,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "workbook",
+      "volume": "全一册",
+      "file": "assets/books/j8_sx_pep_work.pdf",
+      "pages": 8,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "j8_sx_pep_exam",
+      "title": "数学 八年级测试卷",
+      "stage": "junior",
+      "grade": 8,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "exam",
+      "volume": "全一册",
+      "file": "assets/books/j8_sx_pep_exam.pdf",
+      "pages": 6,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "s10_sx_pep_text",
+      "title": "数学 必修第一册",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "textbook",
+      "volume": "必修一",
+      "file": "assets/books/s10_sx_pep_text.pdf",
+      "pages": 12,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "s10_sx_pep_work",
+      "title": "数学 必修一练习册",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "workbook",
+      "volume": "全一册",
+      "file": "assets/books/s10_sx_pep_work.pdf",
+      "pages": 8,
+      "source": "bundled",
+      "placeholder": true
+    },
+    {
+      "id": "s10_sx_pep_exam",
+      "title": "数学 必修一测试卷",
+      "stage": "senior",
+      "grade": 10,
+      "edition": "人教版",
+      "subject": "数学",
+      "type": "exam",
+      "volume": "全一册",
+      "file": "assets/books/s10_sx_pep_exam.pdf",
+      "pages": 6,
+      "source": "bundled",
+      "placeholder": true
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+name: build-ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Show Flutter version
+        run: flutter --version
+
+      # 工程锁文件里记录的是国内镜像地址，CI 上统一改回 pub.dev，版本不变。
+      - name: Point lockfile to pub.dev
+        run: perl -pi -e 's#https://pub\.flutter-io\.cn#https://pub.dev#g' pubspec.lock
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build iOS (release, no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          cd build/ios/iphoneos
+          rm -rf Payload
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/k12_reader-unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/k12_reader-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: k12_reader-unsigned-ipa
+          path: k12_reader-unsigned.ipa
+          retention-days: 14
+          compression-level: 0
