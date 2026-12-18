@@ -700,11 +700,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_p3u_pep_text.pdf",
+      "file": "",
       "pages": 100,
       "bytes": 42438549,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_p3u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1212001301245/mobile/index.html",
       "units": [
         {
@@ -1005,11 +1005,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_p4u_pep_text.pdf",
+      "file": "",
       "pages": 96,
       "bytes": 42029062,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_p4u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1212001401255/mobile/index.html",
       "units": [
         {
@@ -1208,11 +1208,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_p5u_pep_text.pdf",
+      "file": "",
       "pages": 96,
       "bytes": 42765370,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_p5u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1212001501255/mobile/index.html",
       "units": [
         {
@@ -1394,11 +1394,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_p6u_pep_text.pdf",
+      "file": "",
       "pages": 100,
       "bytes": 46108839,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_p6u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1212001601265/mobile/index.html",
       "units": [
         {
@@ -1614,11 +1614,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_j7u_pep_text.pdf",
+      "file": "",
       "pages": 140,
       "bytes": 66275819,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_j7u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1312001101241/mobile/index.html",
       "units": [
         {
@@ -2058,11 +2058,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_j8u_pep_text.pdf",
+      "file": "",
       "pages": 150,
       "bytes": 76681302,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_j8u_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1312001201251/mobile/index.html",
       "units": [
         {
@@ -2764,11 +2764,11 @@
       "subject": "英语",
       "type": "textbook",
       "volume": "上册",
-      "file": "assets/books/yy_j9_pep_text.pdf",
+      "file": "",
       "pages": 142,
       "bytes": 78337585,
-      "source": "bundled",
-      "url": "https://jc.pep.com.cn/",
+      "source": "remote",
+      "url": "https://echosync.top/k12/books/yy_j9_pep_text.pdf",
       "pageUrl": "https://book.pep.com.cn/1312001301261/mobile/index.html",
       "units": [
         {
