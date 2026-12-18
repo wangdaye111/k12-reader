@@ -737,7 +737,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (go != true) {
         return;
       }
-      final bool ok = await AppUpdater.installIpa(info.ipaUrl);
+      final String downloadUrl = await AppUpdater.pickIpaUrl(info);
+      final bool ok = await AppUpdater.installIpa(downloadUrl);
       if (!mounted) {
         return;
       }
