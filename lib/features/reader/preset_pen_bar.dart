@@ -24,6 +24,7 @@ class PresetPenBar extends StatelessWidget {
     this.onDelete,
     this.count = 4,
     this.showDivider = false,
+    this.showWidth = false,
   });
 
   final List<PenPreset> presets;
@@ -47,6 +48,9 @@ class PresetPenBar extends StatelessWidget {
   /// 前面带一条竖分隔线（放在工具条里时用）。
   final bool showDivider;
 
+  /// 圆点下面标出粗细数值（细条里空间不够，就不标）。
+  final bool showWidth;
+
   @override
   Widget build(BuildContext context) {
     final List<Widget> dots = <Widget>[];
@@ -55,6 +59,7 @@ class PresetPenBar extends StatelessWidget {
         _PresetDot(
           preset: presets[i],
           selected: selected == i,
+          showLabel: showWidth,
           canDelete: onDelete != null && presets.length > PenPresetStore.minCount,
           onTap: () => onSelect(i),
           onSave: () => onSave(i),
@@ -126,12 +131,14 @@ class _PresetDot extends StatefulWidget {
     required this.canDelete,
     required this.onTap,
     required this.onSave,
+    this.showLabel = false,
     this.onDelete,
   });
 
   final PenPreset preset;
   final bool selected;
   final bool canDelete;
+  final bool showLabel;
   final VoidCallback onTap;
   final VoidCallback onSave;
   final VoidCallback? onDelete;
@@ -305,6 +312,39 @@ class _PresetDotState extends State<_PresetDot> {
   Widget build(BuildContext context) {
     // 圆点的直径跟着粗细走，一眼能看出哪支细、哪支粗。
     final double dot = (6 + widget.preset.width * 1.5).clamp(8.0, 20.0);
+    final Widget core = Container(
+      width: dot,
+      height: dot,
+      decoration: BoxDecoration(
+        color: Color(widget.preset.colorValue),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Colors.black.withValues(alpha: 0.12),
+          width: 0.8,
+        ),
+      ),
+    );
+    final Widget content = widget.showLabel
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              SizedBox(height: 22, child: Center(child: core)),
+              const SizedBox(height: 1),
+              Text(
+                widget.preset.width.toStringAsFixed(1),
+                style: TextStyle(
+                  fontSize: 9,
+                  height: 1.0,
+                  fontWeight: FontWeight.w600,
+                  color: widget.selected
+                      ? AppTheme.accent
+                      : AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          )
+        : core;
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
@@ -313,8 +353,8 @@ class _PresetDotState extends State<_PresetDot> {
       child: Tooltip(
         message: '点一下用这支 · 长按管理（覆盖 / 删除）',
         child: Container(
-          width: 30,
-          height: 30,
+          width: widget.showLabel ? 34 : 30,
+          height: widget.showLabel ? 40 : 30,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
@@ -324,18 +364,7 @@ class _PresetDotState extends State<_PresetDot> {
               width: 2,
             ),
           ),
-          child: Container(
-            width: dot,
-            height: dot,
-            decoration: BoxDecoration(
-              color: Color(widget.preset.colorValue),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Colors.black.withValues(alpha: 0.12),
-                width: 0.8,
-              ),
-            ),
-          ),
+          child: content,
         ),
       ),
     );
