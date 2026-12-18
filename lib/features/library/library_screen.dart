@@ -285,12 +285,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return raw;
   }
 
-  List<String> get _editions {
+  /// 版本 chip 的取数：默认只看学段（版本排在科目上面，不能反过来依赖科目）。
+  /// 传了 [subject] 就再按科目收窄，用来校验「换科目后这个版本还成不成立」。
+  List<String> _editionList({String? subject}) {
     final Set<String> set = _books
         .where(
           (Book b) =>
               (_stage == null || b.stage == _stage) &&
-              (_subject == null || b.subject == _subject),
+              // 没选科目时只取数学 / 英语的版本，免得把美术、音乐的版本也铺出来。
+              (subject != null
+                  ? b.subject == subject
+                  : _kSubjects.contains(b.subject)),
         )
         .map((Book b) => _editionLabel(b.edition))
         .toSet();
@@ -303,6 +308,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ..sort();
     return <String>[...known, ...rest];
   }
+
+  List<String> get _editions => _editionList();
 
   /// 科目筛选只保留这两科：教材库里其余科目（美术、音乐、信息技术等）不上筛选条。
   static const List<String> _kSubjects = <String>['数学', '英语'];
@@ -583,6 +590,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ],
             ),
             const SizedBox(height: 16),
+            // 顺序：学段 → 版本 → 科目 → 年级 → 类型（先定版本，再挑科目和年级）。
+            _groupTitle('版本'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                _Chip(
+                  label: '全部',
+                  selected: _edition == null,
+                  onTap: () => setState(() => _edition = null),
+                ),
+                for (final String e in _editions)
+                  _Chip(
+                    label: e,
+                    selected: _edition == e,
+                    onTap: () => setState(() {
+                      _edition = e;
+                      // 版本和科目是交叉的：挑中的版本这科没有，就顺手把科目让开。
+                      if (_subject != null &&
+                          !_editionList(subject: _subject!).contains(e)) {
+                        _subject = null;
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _groupTitle('科目'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                _Chip(
+                  label: '全部',
+                  selected: _subject == null,
+                  onTap: () => setState(() {
+                    _subject = null;
+                    if (_edition != null &&
+                        !_editions.contains(_edition)) {
+                      _edition = null;
+                    }
+                  }),
+                ),
+                for (final String s in _subjects)
+                  _Chip(
+                    label: s,
+                    selected: _subject == s,
+                    onTap: () => setState(() {
+                      _subject = s;
+                      // 换科目后如果当前版本这科没有，就退回「全部」，
+                      // 不然会看到 0 本还以为是加载失败。
+                      if (_edition != null &&
+                          !_editionList(subject: s).contains(_edition)) {
+                        _edition = null;
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
             _groupTitle('年级'),
             Wrap(
               spacing: 8,
@@ -598,50 +665,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     label: _gradeName(g),
                     selected: _grade == g,
                     onTap: () => setState(() => _grade = g),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _groupTitle('科目'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                _Chip(
-                  label: '全部',
-                  selected: _subject == null,
-                  onTap: () => setState(() {
-                    _subject = null;
-                    _edition = null;
-                  }),
-                ),
-                for (final String s in _subjects)
-                  _Chip(
-                    label: s,
-                    selected: _subject == s,
-                    onTap: () => setState(() {
-                      _subject = s;
-                      _edition = null;
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _groupTitle('版本'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                _Chip(
-                  label: '全部',
-                  selected: _edition == null,
-                  onTap: () => setState(() => _edition = null),
-                ),
-                for (final String e in _editions)
-                  _Chip(
-                    label: e,
-                    selected: _edition == e,
-                    onTap: () => setState(() => _edition = e),
                   ),
               ],
             ),
