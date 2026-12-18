@@ -258,6 +258,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return list;
   }
 
+  /// 版本 chip 的固定顺序：先排常用的这几家，其余按目录里实际有的接在后面。
+  static const List<String> _kEditionOrder = <String>[
+    '人教版',
+    '人教精通版',
+    '外研版',
+    '北师大版',
+    '沪教版',
+    '沪外教版',
+    '译林版',
+    '冀教版',
+    '重庆大学版',
+  ];
+
+  /// 把目录里的原始版本名归一到 chip 上显示的名字。
+  ///
+  /// 源目录叫「外研社版」，这里统一显示成「外研版」；人教社的 A/B 两个版本
+  /// 在筛选里都算「人教版」，免得同一条线拆成三个按钮。
+  static String _editionLabel(String raw) {
+    if (raw.startsWith('外研')) {
+      return '外研版';
+    }
+    if (raw.startsWith('人教版')) {
+      return '人教版';
+    }
+    return raw;
+  }
+
   List<String> get _editions {
     final Set<String> set = _books
         .where(
@@ -265,20 +292,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
               (_stage == null || b.stage == _stage) &&
               (_subject == null || b.subject == _subject),
         )
-        .map((Book b) => b.edition)
+        .map((Book b) => _editionLabel(b.edition))
         .toSet();
-    final List<String> list = set.toList()..sort();
-    return list;
+    final List<String> known = _kEditionOrder
+        .where(set.contains)
+        .toList(growable: false);
+    final List<String> rest = set
+        .where((String e) => !_kEditionOrder.contains(e))
+        .toList()
+      ..sort();
+    return <String>[...known, ...rest];
   }
 
-  List<String> get _subjects {
-    final Set<String> set = _books
-        .where((Book b) => _stage == null || b.stage == _stage)
-        .map((Book b) => b.subject)
-        .toSet();
-    final List<String> list = set.toList()..sort();
-    return list;
-  }
+  /// 科目筛选只保留这两科：教材库里其余科目（美术、音乐、信息技术等）不上筛选条。
+  static const List<String> _kSubjects = <String>['数学', '英语'];
+
+  List<String> get _subjects => _kSubjects;
 
   List<Book> get _filtered {
     final String kw = _keyword.trim().toLowerCase();
@@ -290,7 +319,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (_grade != null && b.grade != _grade) {
             return false;
           }
-          if (_edition != null && b.edition != _edition) {
+          if (_edition != null && _editionLabel(b.edition) != _edition) {
             return false;
           }
           if (_subject != null && b.subject != _subject) {
