@@ -32,8 +32,8 @@ class PenPreset {
 class PenPresetStore {
   static const String _key = 'k12_pen_presets_v1';
 
-  /// 最多能存几支：再多工具条就排不下了。
-  static const int limit = 6;
+  /// 最多能存几支：再多工具条就太长了（参考图那种排一排的样式）。
+  static const int limit = 8;
 
   /// 至少留两支，不然删到空就没得点了。
   static const int minCount = 2;

@@ -101,20 +101,20 @@ class _AddDot extends StatelessWidget {
         highlightRadius: BorderRadius.circular(15),
         pressedHighlight: AppTheme.accent.withValues(alpha: 0.10),
         child: SizedBox(
-          width: 30,
-          height: 30,
+          width: 32,
+          height: 32,
           child: Center(
             child: Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
+              width: 24,
+              height: 24,
+              decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(color: AppTheme.border, width: 1.2),
+                color: Color(0xFFE6E9EF),
               ),
               child: const Icon(
                 Icons.add,
-                size: 13,
-                color: AppTheme.textSecondary,
+                size: 16,
+                color: Color(0xFF4B5563),
               ),
             ),
           ),
@@ -122,6 +122,55 @@ class _AddDot extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 画一个笔尖图标：上宽下窄的白色笔头，底部一小截蘸上这支笔的颜色。
+class _NibPainter extends CustomPainter {
+  const _NibPainter({required this.color, required this.outline});
+
+  final Color color;
+  final Color outline;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    final Path nib = Path()
+      ..moveTo(w * 0.12, h * 0.07)
+      ..quadraticBezierTo(w * 0.15, 0, w * 0.24, 0)
+      ..lineTo(w * 0.76, 0)
+      ..quadraticBezierTo(w * 0.85, 0, w * 0.88, h * 0.07)
+      ..lineTo(w * 0.60, h * 0.84)
+      ..quadraticBezierTo(w * 0.545, h, w * 0.5, h)
+      ..quadraticBezierTo(w * 0.455, h, w * 0.40, h * 0.84)
+      ..close();
+
+    // 白色笔头主体
+    canvas.drawPath(nib, Paint()..color = Colors.white);
+
+    // 底部一小截换成这支笔的颜色（像蘸了墨的笔尖）
+    canvas.save();
+    canvas.clipPath(nib);
+    canvas.drawRect(
+      Rect.fromLTRB(0, h * 0.60, w, h),
+      Paint()..color = color,
+    );
+    canvas.restore();
+
+    // 描边
+    canvas.drawPath(
+      nib,
+      Paint()
+        ..color = outline
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _NibPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.outline != outline;
 }
 
 class _PresetDot extends StatefulWidget {
@@ -310,41 +359,50 @@ class _PresetDotState extends State<_PresetDot> {
 
   @override
   Widget build(BuildContext context) {
-    // 圆点的直径跟着粗细走，一眼能看出哪支细、哪支粗。
-    final double dot = (6 + widget.preset.width * 1.5).clamp(8.0, 20.0);
-    final Widget core = Container(
-      width: dot,
-      height: dot,
-      decoration: BoxDecoration(
-        color: Color(widget.preset.colorValue),
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: Colors.black.withValues(alpha: 0.12),
-          width: 0.8,
+    final Color pen = Color(widget.preset.colorValue);
+    // 参考图那种笔尖样式：笔尖图标 + 下方粗细数字 + 笔色下划线。
+    final Widget nib = SizedBox(
+      width: widget.showLabel ? 20 : 17,
+      height: widget.showLabel ? 22 : 20,
+      child: CustomPaint(
+        painter: _NibPainter(
+          color: pen,
+          outline: widget.selected ? AppTheme.accent : const Color(0xFF7A828F),
         ),
       ),
     );
-    final Widget content = widget.showLabel
-        ? Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              SizedBox(height: 22, child: Center(child: core)),
-              const SizedBox(height: 1),
-              Text(
-                widget.preset.width.toStringAsFixed(1),
-                style: TextStyle(
-                  fontSize: 9,
-                  height: 1.0,
-                  fontWeight: FontWeight.w600,
-                  color: widget.selected
-                      ? AppTheme.accent
-                      : AppTheme.textSecondary,
-                ),
+
+    if (!widget.showLabel) {
+      // 阅读器底部细条太矮，只放笔尖。
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _down,
+        onPointerUp: _up,
+        onPointerCancel: _cancel,
+        child: Tooltip(
+          message: '点一下用这支 · 长按管理（覆盖 / 删除）',
+          child: Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              color: widget.selected
+                  ? AppTheme.accent.withValues(alpha: 0.10)
+                  : (_pressed
+                        ? AppTheme.accent.withValues(alpha: 0.08)
+                        : null),
+              border: Border.all(
+                color: widget.selected ? AppTheme.accent : Colors.transparent,
+                width: 1.4,
               ),
-            ],
-          )
-        : core;
+            ),
+            child: nib,
+          ),
+        ),
+      );
+    }
+
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
@@ -353,18 +411,47 @@ class _PresetDotState extends State<_PresetDot> {
       child: Tooltip(
         message: '点一下用这支 · 长按管理（覆盖 / 删除）',
         child: Container(
-          width: widget.showLabel ? 34 : 30,
-          height: widget.showLabel ? 40 : 30,
+          width: 38,
+          height: 46,
           alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(vertical: 2),
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: _pressed ? AppTheme.accent.withValues(alpha: 0.12) : null,
+            borderRadius: BorderRadius.circular(11),
+            color: widget.selected
+                ? AppTheme.accent.withValues(alpha: 0.10)
+                : (_pressed ? AppTheme.accent.withValues(alpha: 0.06) : null),
             border: Border.all(
               color: widget.selected ? AppTheme.accent : Colors.transparent,
-              width: 2,
+              width: 1.4,
             ),
           ),
-          child: content,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              nib,
+              const SizedBox(height: 1),
+              Text(
+                widget.preset.width.toStringAsFixed(1),
+                style: TextStyle(
+                  fontSize: 9.5,
+                  height: 1.0,
+                  fontWeight: FontWeight.w600,
+                  color: widget.selected
+                      ? AppTheme.accent
+                      : AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 2.5),
+              Container(
+                width: 18,
+                height: 2.4,
+                decoration: BoxDecoration(
+                  color: pen,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
