@@ -17,6 +17,7 @@ class AppUpdateInfo {
     required this.notes,
     required this.ipaUrl,
     required this.size,
+    this.lanIpaUrl = '',
   });
 
   final String version;
@@ -24,6 +25,9 @@ class AppUpdateInfo {
   final String notes;
   final String ipaUrl;
   final int size;
+
+  /// MIKE 当前局域网地址下的 IPA 直链（仅同 Wi-Fi 可用，下载快很多）
+  final String lanIpaUrl;
 
   double get sizeMb => size / 1024 / 1024;
 }
@@ -58,6 +62,7 @@ class AppUpdater {
         notes: (map['notes'] ?? '').toString(),
         ipaUrl: (map['ipa_url'] ?? '').toString(),
         size: int.tryParse('${map['size'] ?? 0}') ?? 0,
+        lanIpaUrl: (map['lan_ipa_url'] ?? '').toString(),
       );
     } finally {
       client.close(force: true);
@@ -65,6 +70,34 @@ class AppUpdater {
   }
 
   static bool isNewer(AppUpdateInfo info) => info.build > kAppBuild;
+
+  /// 如果 iPad 和 MIKE 在同一 Wi-Fi，局域网直链能通就优先用它（速度快几十倍）。
+  static Future<String> pickIpaUrl(AppUpdateInfo info) async {
+    final String lan = info.lanIpaUrl.trim();
+    if (lan.isEmpty) {
+      return info.ipaUrl;
+    }
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 1500);
+    try {
+      final HttpClientRequest req = await client
+          .getUrl(Uri.parse(lan))
+          .timeout(const Duration(milliseconds: 1500));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      req.headers.set(HttpHeaders.userAgentHeader, 'K12Reader/$kAppVersion (iOS)');
+      final HttpClientResponse resp =
+          await req.close().timeout(const Duration(milliseconds: 1800));
+      await resp.drain<void>();
+      if (resp.statusCode == 200 || resp.statusCode == 206) {
+        return lan;
+      }
+    } catch (_) {
+      // 不在家/局域网不通，走公网
+    } finally {
+      client.close(force: true);
+    }
+    return info.ipaUrl;
+  }
 
   /// 把 IPA 地址交给 TrollStore（apple-magnifier://install?url=...）。
   static Future<bool> installIpa(String ipaUrl) async {
