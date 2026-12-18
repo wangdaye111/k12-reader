@@ -898,29 +898,34 @@ class _ReaderScreenState extends State<ReaderScreen>
     ];
   }
 
-  /// 左上角常驻的「返回 + 全屏/退出全屏」：位置固定不动，全屏前后都在原处。
+  /// 左上角常驻的「返回 + 全屏/退出全屏」。
+  ///
+  /// 尺寸和右边那颗「目录」对齐：同样是 36 高、18 圆角、同在 top:8，
+  /// 左右两头看起来是一条线上的。
   Widget _buildNavPill() {
     final bool fs = !_chromeVisible;
     return _glass(
-      radius: 20,
+      radius: 18,
       child: SizedBox(
-        height: 40,
+        height: 36,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const SizedBox(width: 2),
+            const SizedBox(width: 1),
             _IconAction(
               tooltip: '返回书库',
               icon: Icons.arrow_back,
+              compact: true,
               onTap: () => Navigator.of(context).pop(),
             ),
             _IconAction(
               tooltip: fs ? '退出全屏（恢复工具栏）' : '全屏（工具栏收起来，投屏时用）',
               icon: fs ? Icons.fullscreen_exit : Icons.fullscreen,
+              compact: true,
               active: fs,
               onTap: () => _setChrome(!fs),
             ),
-            const SizedBox(width: 2),
+            const SizedBox(width: 1),
           ],
         ),
       ),
