@@ -2,8 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/annotation_store.dart';
+import '../../services/pen_presets.dart';
 import '../../theme/app_theme.dart';
 import '../reader/annotation_layer.dart';
+import '../reader/preset_pen_bar.dart';
 
 const List<Color> _palette = <Color>[
   Color(0xFF1B1F24),
@@ -53,6 +55,10 @@ class _ScratchPadState extends State<ScratchPad> {
   Color _color = _palette[2];
   double _widthValue = 4.5;
 
+  /// 和阅读器共用同一份预设笔；这里改了，阅读器那边也是改过的。
+  List<PenPreset> _presets = PenPresetStore.defaults;
+  int? _presetIndex;
+
   /// iPad 上默认只认 Apple Pencil；桌面临时预览时允许鼠标/手指。
   late final bool _allowPointerDrawing =
       kIsWeb ||
@@ -61,6 +67,43 @@ class _ScratchPadState extends State<ScratchPad> {
       defaultTargetPlatform == TargetPlatform.linux;
 
   AnnotationLayerState? get _layer => _layerKey.currentState;
+
+  @override
+  void initState() {
+    super.initState();
+    PenPresetStore.load().then((List<PenPreset> list) {
+      if (mounted) {
+        setState(() => _presets = list);
+      }
+    });
+  }
+
+  void _applyPreset(int index) {
+    if (index < 0 || index >= _presets.length) {
+      return;
+    }
+    final PenPreset p = _presets[index];
+    setState(() {
+      _tool = ReaderTool.pen;
+      _color = Color(p.colorValue);
+      _widthValue = p.width;
+      _presetIndex = index;
+    });
+  }
+
+  /// 长按某格：把当前颜色 + 粗细存进这一格，阅读器那边同步生效。
+  void _savePresetHere(int index) {
+    if (index < 0 || index >= _presets.length) {
+      return;
+    }
+    final List<PenPreset> next = List<PenPreset>.of(_presets);
+    next[index] = PenPreset(colorValue: _color.toARGB32(), width: _widthValue);
+    setState(() {
+      _presets = next;
+      _presetIndex = index;
+    });
+    PenPresetStore.save(next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -215,11 +258,23 @@ class _ScratchPadState extends State<ScratchPad> {
                     ),
                   const _VDivider(),
                   if (_tool.usesColor) ...<Widget>[
+                    // 常驻预设笔：草稿纸这边也能一键换到设定好的颜色 + 粗细。
+                    PresetPenBar(
+                      presets: _presets,
+                      selected: _presetIndex,
+                      count: 4,
+                      onSelect: _applyPreset,
+                      onSave: _savePresetHere,
+                    ),
+                    const _VDivider(),
                     for (final Color c in _palette)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 3),
                         child: _PadTap(
-                          onTap: () => setState(() => _color = c),
+                          onTap: () => setState(() {
+                            _color = c;
+                            _presetIndex = null;
+                          }),
                           width: 24,
                           height: 24,
                           borderRadius: BorderRadius.circular(12),
@@ -245,7 +300,10 @@ class _ScratchPadState extends State<ScratchPad> {
                       _PadWidthButton(
                         width: w,
                         selected: (_widthValue - w).abs() < 0.01,
-                        onTap: () => setState(() => _widthValue = w),
+                        onTap: () => setState(() {
+                          _widthValue = w;
+                          _presetIndex = null;
+                        }),
                       ),
                     const _VDivider(),
                   ],
