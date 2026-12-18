@@ -1,11 +1,11 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/book.dart';
 import '../../services/material_library.dart';
 import '../../theme/app_theme.dart';
+import 'doc_scanner_screen.dart';
 
 /// 弹出「导入照片」面板。导入成功返回新建的材料。
 Future<List<Book>?> showImportSheet(
@@ -31,6 +31,8 @@ class _ImportSheet extends StatefulWidget {
 
 class _ImportSheetState extends State<_ImportSheet> {
   final List<XFile> _files = <XFile>[];
+  // 与 _files 一一对应：true = 黑白扫描件，false = 彩色超清。
+  final List<bool> _blackWhite = <bool>[];
   final TextEditingController _title = TextEditingController(
     text: defaultMaterialTitle(),
   );
@@ -55,6 +57,9 @@ class _ImportSheetState extends State<_ImportSheet> {
         _files
           ..clear()
           ..addAll(files);
+        _blackWhite
+          ..clear()
+          ..addAll(List<bool>.filled(files.length, true));
         _error = null;
       });
     } catch (e) {
@@ -64,14 +69,34 @@ class _ImportSheetState extends State<_ImportSheet> {
     }
   }
 
+  /// 手机/iPad 上打开 App 内置的「超清文档」相机页（自动框选 + 连拍）；
+  /// 网页等不支持实时取景的环境继续走系统相机。
+  bool get _useDocScanner =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
   Future<void> _takePhoto() async {
     try {
+      if (_useDocScanner) {
+        final List<ScannedPhoto>? pages = await openDocScanner(context);
+        if (!mounted || pages == null || pages.isEmpty) {
+          return;
+        }
+        setState(() {
+          _files.addAll(pages.map((ScannedPhoto p) => p.file));
+          _blackWhite.addAll(pages.map((ScannedPhoto p) => p.blackWhite));
+          _error = null;
+        });
+        return;
+      }
       final XFile? file = await widget.library.takePhoto();
       if (!mounted || file == null) {
         return;
       }
       setState(() {
         _files.add(file);
+        _blackWhite.add(true);
         _error = null;
       });
     } catch (e) {
@@ -93,6 +118,7 @@ class _ImportSheetState extends State<_ImportSheet> {
             ? defaultMaterialTitle()
             : _title.text.trim(),
         merge: _merge || _files.length == 1,
+        blackWhite: _blackWhite,
       );
       if (!mounted) {
         return;
@@ -157,7 +183,8 @@ class _ImportSheetState extends State<_ImportSheet> {
                 _buildPickers(),
                 const SizedBox(height: 12),
                 const Text(
-                  '照片会自动拉正、去掉阴影、转成黑白扫描件，不用再修图。'
+                  '拍照时会自动框选页面四边，拍完自动拉正、去阴影；'
+                  '可拍多页后一起导入，超清（保留原色）或黑白扫描件任选。'
                   '拍好或选好后可以改名称，并选择「合成一份」按顺序翻页，或「各自独立」一页一份。',
                   style: TextStyle(
                     fontSize: 12,
@@ -199,7 +226,7 @@ class _ImportSheetState extends State<_ImportSheet> {
             child: _PickTile(
               icon: Icons.photo_camera_outlined,
               title: '拍照',
-              subtitle: '直接打开相机',
+              subtitle: '自动框选，可连拍多页',
               onTap: _takePhoto,
             ),
           ),
@@ -255,10 +282,39 @@ class _ImportSheetState extends State<_ImportSheet> {
                               ),
                             );
                           }
-                          return Image.memory(
-                            bytes,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.low,
+                          final bool bw = i < _blackWhite.length && _blackWhite[i];
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: <Widget>[
+                                Image.memory(
+                                  bytes,
+                                  fit: BoxFit.cover,
+                                  filterQuality: FilterQuality.low,
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Container(
+                                    color: Colors.black.withValues(alpha: 0.5),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2,
+                                    ),
+                                    child: Text(
+                                      bw ? '黑白' : '超清',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           );
                         },
                   ),
@@ -281,6 +337,7 @@ class _ImportSheetState extends State<_ImportSheet> {
             TextButton(
               onPressed: () => setState(() {
                 _files.clear();
+                _blackWhite.clear();
                 _error = null;
               }),
               child: const Text('重选'),

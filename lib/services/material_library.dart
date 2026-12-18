@@ -41,6 +41,7 @@ class MaterialLibrary {
     required List<XFile> files,
     required String title,
     required bool merge,
+    List<bool>? blackWhite,
   }) async {
     if (files.isEmpty) {
       return <Book>[];
@@ -50,17 +51,29 @@ class MaterialLibrary {
     final List<Book> created = <Book>[];
     final int stamp = DateTime.now().millisecondsSinceEpoch;
 
-    Future<Book> writeOne(List<XFile> group, String name, String id) async {
+    Future<Book> writeOne(
+      List<XFile> group,
+      String name,
+      String id,
+      List<int> sourceIndexes,
+    ) async {
       final List<String> locators = <String>[];
       for (var i = 0; i < group.length; i++) {
         Uint8List bytes = await group[i].readAsBytes();
         String ext = _extOf(group[i].name);
-        // 拍完直接用成扫描件：自动裁正、去阴影、转黑白。
-        // 识别不出纸张时返回 null，就按原图存，不丢内容。
-        final Uint8List? scanned = await compute(ScanEnhancer.run, bytes);
+        final int src = i < sourceIndexes.length ? sourceIndexes[i] : i;
+        final bool bw = blackWhite == null ||
+            src >= blackWhite.length ||
+            blackWhite[src];
+        // 拍完直接用成扫描件：自动裁正、去阴影。
+        // 黑白走二值化扫描件，超清走彩色去阴影提亮；识别不出纸张时按原图存。
+        final Uint8List? scanned = await compute(
+          bw ? ScanEnhancer.run : ScanEnhancer.runColor,
+          bytes,
+        );
         if (scanned != null && scanned.isNotEmpty) {
           bytes = scanned;
-          ext = 'png';
+          ext = bw ? 'png' : 'jpg';
         }
         locators.add(await storage.saveImage(id, i + 1, bytes, ext));
       }
@@ -76,12 +89,19 @@ class MaterialLibrary {
 
     if (merge) {
       final String id = 'mat_$stamp';
-      created.add(await writeOne(files, title, id));
+      created.add(
+        await writeOne(
+          files,
+          title,
+          id,
+          List<int>.generate(files.length, (int i) => i),
+        ),
+      );
     } else {
       for (var i = 0; i < files.length; i++) {
         final String id = 'mat_${stamp}_$i';
         final String name = files.length == 1 ? title : '$title (${i + 1})';
-        created.add(await writeOne(<XFile>[files[i]], name, id));
+        created.add(await writeOne(<XFile>[files[i]], name, id, <int>[i]));
       }
     }
     await storage.saveIndex(index);
