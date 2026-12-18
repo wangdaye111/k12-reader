@@ -1007,7 +1007,9 @@ class _ReaderScreenState extends State<ReaderScreen>
               icon: fs ? Icons.fullscreen_exit : Icons.fullscreen,
               compact: true,
               active: fs,
-              onTap: () => _setChrome(!fs),
+              // fs=true 表示正在全屏，点一下要退出（chrome=true）；
+              // fs=false 表示工具栏还在，点一下进全屏（chrome=false）。
+              onTap: () => _setChrome(fs),
             ),
             const SizedBox(width: 1),
           ],
