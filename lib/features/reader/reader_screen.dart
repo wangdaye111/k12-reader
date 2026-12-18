@@ -378,6 +378,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ],
                 ),
               ),
+              // 左上角「返回 + 全屏/退出全屏」：两种状态下位置一样，进全屏不用去找别处。
+              Positioned(
+                left: 12,
+                top: 8,
+                child: SafeArea(bottom: false, child: _buildNavPill()),
+              ),
               if (_chromeVisible) ..._buildOverlays(),
               if (!_chromeVisible)
                 // 明确给高度，Stack 里的定位和命中区域才对得上。
@@ -774,14 +780,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
 /// 浮在书页上的两处东西：左上角「⋯」小按钮（点开一排功能键）和顶部正中的工具条。
   List<Widget> _buildOverlays() {
     return <Widget>[
-      Positioned(
-        left: 12,
-        top: 8,
-        child: SafeArea(
-          bottom: false,
-          child: _buildNavPill(),
-        ),
-      ),
       // 右上角快捷钮：点一下弹出右侧整本缩略图（胶卷条）。展开时侧栏自己带「收起」，这里就不重复显示。
       if (!_stripOpen)
         Positioned(
@@ -807,8 +805,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
     ];
   }
 
-  /// 左上角常驻的「返回 + 全屏」：不再收进「⋯」里，一眼就能点。
+  /// 左上角常驻的「返回 + 全屏/退出全屏」：位置固定不动，全屏前后都在原处。
   Widget _buildNavPill() {
+    final bool fs = !_chromeVisible;
     return _glass(
       radius: 20,
       child: SizedBox(
@@ -823,9 +822,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
               onTap: () => Navigator.of(context).pop(),
             ),
             _IconAction(
-              tooltip: '全屏（工具栏收起来，投屏时用）',
-              icon: Icons.fullscreen,
-              onTap: () => _setChrome(false),
+              tooltip: fs ? '退出全屏（恢复工具栏）' : '全屏（工具栏收起来，投屏时用）',
+              icon: fs ? Icons.fullscreen_exit : Icons.fullscreen,
+              active: fs,
+              onTap: () => _setChrome(!fs),
             ),
             const SizedBox(width: 2),
           ],
