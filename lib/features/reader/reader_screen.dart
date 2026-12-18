@@ -14,6 +14,7 @@ import '../../services/pen_presets.dart';
 import '../../theme/app_theme.dart';
 import '../pad/app_shell.dart';
 import 'annotation_layer.dart';
+import 'pdf_page_image.dart';
 import 'preset_pen_bar.dart';
 
 const List<Color> _palette = <Color>[
@@ -46,11 +47,17 @@ class ReaderScreen extends StatefulWidget {
 }
 
 class _ReaderScreenState extends State<ReaderScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   PdfDocument? _doc;
   String? _error;
   late int _page = widget.initialPage;
+
+  /// 当前视觉缩放倍数（1.0 = 整页贴合）。只用来决定页面渲染清晰度，
+  /// 真正的缩放平移交给 InteractiveViewer 的变换矩阵，不再动布局尺寸。
   double _zoom = 1.0;
+
+  /// PDF 页面位图缓存（后台按清晰度重渲染，旧图兜底不闪白）。
+  PdfPageImageStore? _pageStore;
   ReaderTool _tool = ReaderTool.pen;
   Color _color = _palette.first;
 
@@ -60,10 +67,14 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   final MaterialLibrary _materials = MaterialLibrary();
 
-  /// 双击放大用：记录最近一次布局的视口与内容尺寸。
+  /// 双击放大用：记录最近一次布局的视口尺寸与点击位置。
   Size _bodySize = Size.zero;
-  Size _contentSize = Size.zero;
   Offset _doubleTapAt = Offset.zero;
+
+  /// 整页贴合（1 倍）时一页的逻辑宽度、屏幕像素比：预取邻页位图用。
+  double _fitPageWidth = 0;
+  double _dpr = 1;
+  int _preloadedPage = 0;
 
   /// 网课默认笔迹加粗：共享屏幕会压实细线，默认值按「看得清」而不是「好看」。
   double _widthValue = 4.5;
@@ -134,6 +145,10 @@ class _ReaderScreenState extends State<ReaderScreen>
           setState(() => _flipFrom = null);
         }
       });
+    _zoomCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
     _defaultFingerDrawing =
         kIsWeb ||
         defaultTargetPlatform == TargetPlatform.windows ||
@@ -174,7 +189,10 @@ class _ReaderScreenState extends State<ReaderScreen>
     _shell = null;
     _transform.dispose();
     _flipCtrl.dispose();
+    _zoomCtrl.dispose();
     _stripScroll.dispose();
+    _pageStore?.dispose();
+    _pageStore = null;
     _doc?.dispose();
     SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.manual,
@@ -204,6 +222,9 @@ class _ReaderScreenState extends State<ReaderScreen>
       }
       setState(() {
         _doc = doc;
+        _pageStore?.dispose();
+        _pageStore = PdfPageImageStore(doc);
+        _preloadedPage = 0;
         _page = widget.initialPage.clamp(1, doc.pages.length);
       });
     } catch (e) {
@@ -274,6 +295,9 @@ class _ReaderScreenState extends State<ReaderScreen>
   /// 翻页滑动动画：0 → 1 期间旧页向左/右滑出、新页从反方向推入。
   late final AnimationController _flipCtrl;
 
+  /// 双击缩放动画：缩放和平移一起按缓动过去，不要一下子跳。
+  late final AnimationController _zoomCtrl;
+
   /// 翻页时正在滑出的那一页；动画结束后清空。
   int? _flipFrom;
 
@@ -291,6 +315,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final int delta = target - _page;
     // 一次跨很多页（跳页、点缩略图）就不做滑动，避免一长串页面一起飞。
     final bool animate = delta.abs() <= 2;
+    _stopZoomAnim();
     setState(() {
       if (animate) {
         _flipFrom = _page;
@@ -299,6 +324,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         _flipFrom = null;
       }
       _page = target;
+      _zoom = 1.0;
       _transform.value = Matrix4.identity();
     });
     if (animate) {
@@ -567,13 +593,21 @@ class _ReaderScreenState extends State<ReaderScreen>
             height = width / ratio;
             total = width * shown + gap * (shown - 1);
           }
-          width *= _zoom;
-          height *= _zoom;
-          total *= _zoom;
 
-          // 双击放大要用到这两个尺寸。
+          // 布局尺寸永远是「整页贴合」的大小，缩放交给 InteractiveViewer 的
+          // 视觉变换矩阵：捏合时直接跟手变换，不用重排、不会闪白。
           _bodySize = Size(constraints.maxWidth, constraints.maxHeight);
-          _contentSize = Size(total, height);
+          _fitPageWidth = width;
+          _dpr = MediaQuery.devicePixelRatioOf(context);
+          // 提前把前后一屏的位图渲染好，翻页时不用等。
+          if (_preloadedPage != _page) {
+            _preloadedPage = _page;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                _preloadAround(_page);
+              }
+            });
+          }
 
           return GestureDetector(
             onDoubleTapDown: (TapDownDetails d) =>
@@ -581,14 +615,17 @@ class _ReaderScreenState extends State<ReaderScreen>
             onDoubleTap: _handleDoubleTap,
             child: InteractiveViewer(
               transformationController: _transform,
-              // 只有「手」工具下画面才跟手拖；笔模式下单指一律留给书写。
-              panEnabled: _tool == ReaderTool.hand,
-              // 双指捏合随时可用，松手后折算成清晰重渲染。
+              // 只有「手」工具、或者放大之后，手指拖动才是平移画面。
+              panEnabled: _tool == ReaderTool.hand || _zoom > 1.01,
+              // 双指捏合随时可用，纯视觉缩放跟手，松手后后台补清晰图。
               scaleEnabled: true,
+              minScale: 1.0,
+              maxScale: 4.0,
               constrained: false,
               // 变换锚点放左上角，双击定位的坐标计算才对得上。
               alignment: Alignment.topLeft,
               onInteractionStart: (ScaleStartDetails d) {
+                _stopZoomAnim();
                 _swipeDx = 0;
                 _pointers = 1;
                 _swipeByFinger = _onlyFingers();
@@ -632,8 +669,6 @@ class _ReaderScreenState extends State<ReaderScreen>
       height = width / ratio;
       total = width * shown + gap * (shown - 1);
     }
-    width *= _zoom;
-    height *= _zoom;
 
     return Center(
       child: Row(
@@ -703,44 +738,103 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   /// 双击：放大到点击处并居中；再双击还原。
   ///
-  /// 走「布局放大」而不是视觉拉伸，页面会按放大后的尺寸重新渲染，
-  /// 所以放大后文字是清晰的而不是糊的。
+  /// 只改变换矩阵（带缓动），布局尺寸不动；放大后由页面位图在后台补一张
+  /// 对应分辨率的清晰图原地换上，所以放大过程不抖也不糊。
   void _handleDoubleTap() {
-    if (_zoom > 1.05) {
-      setState(() => _zoom = 1.0);
-      _transform.value = Matrix4.identity();
+    final double cur = _transform.value.getMaxScaleOnAxis();
+    if (cur > 1.05) {
+      _animateTransformTo(1.0, Offset.zero);
       return;
     }
     final Size vp = _bodySize;
-    final Size content = _contentSize;
-    if (vp.isEmpty || content.width <= 0 || content.height <= 0) {
+    if (vp.isEmpty) {
       return;
     }
-    final double bw = math.max(content.width, vp.width);
-    final double bh = math.max(content.height, vp.height);
-    final double ox = (bw - content.width) / 2;
-    final double oy = (bh - content.height) / 2;
-    final double ux = ((_doubleTapAt.dx - ox) / content.width).clamp(0.0, 1.0);
-    final double uy = ((_doubleTapAt.dy - oy) / content.height).clamp(0.0, 1.0);
-
     const double target = 2.4;
-    final double cw = content.width * target;
-    final double ch = content.height * target;
-    final double nbw = math.max(cw, vp.width);
-    final double nbh = math.max(ch, vp.height);
-    final double nox = (nbw - cw) / 2;
-    final double noy = (nbh - ch) / 2;
-    double tx = vp.width / 2 - (ux * cw + nox);
-    double ty = vp.height / 2 - (uy * ch + noy);
-    tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
-    ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
-    // 换布局与重置变换同帧提交，避免放大瞬间「抖一下」。
-    setState(() => _zoom = target);
-    _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
-    _contentSize = Size(cw, ch);
+    // 内容在 1 倍时正好铺满视口（page→s*page+t），让点中的位置落到屏幕中间。
+    double tx = vp.width / 2 - _doubleTapAt.dx * target;
+    double ty = vp.height / 2 - _doubleTapAt.dy * target;
+    tx = tx.clamp(vp.width * (1 - target), 0.0);
+    ty = ty.clamp(vp.height * (1 - target), 0.0);
+    _animateTransformTo(target, Offset(tx, ty));
   }
 
-  /// 手势收尾：先看是不是捏合缩放，再判断单指横滑要不要翻页。
+  static Matrix4 _zoomMatrix(double s, Offset t) => Matrix4.identity()
+    ..translateByDouble(t.dx, t.dy, 0, 1)
+    ..multiply(Matrix4.diagonal3Values(s, s, 1));
+
+  VoidCallback? _zoomTick;
+  void Function(AnimationStatus)? _zoomStatus;
+
+  /// 停掉正在跑的缩放动画（新双击 / 手势接管时调用），并清掉旧监听。
+  void _stopZoomAnim() {
+    _zoomCtrl.stop();
+    final VoidCallback? t = _zoomTick;
+    if (t != null) {
+      _zoomCtrl.removeListener(t);
+    }
+    final void Function(AnimationStatus)? s = _zoomStatus;
+    if (s != null) {
+      _zoomCtrl.removeStatusListener(s);
+    }
+    _zoomTick = null;
+    _zoomStatus = null;
+  }
+
+  /// 平滑地把画面从当前变换过渡到 [targetScale] + [targetT]，结束后按新倍数补图。
+  void _animateTransformTo(double targetScale, Offset targetT) {
+    final Matrix4 m0 = _transform.value;
+    final double s0 = m0.getMaxScaleOnAxis();
+    final t3 = m0.getTranslation();
+    final Offset t0 = Offset(t3.x, t3.y);
+    _stopZoomAnim();
+    void tick() {
+      final double k = Curves.easeOutCubic.transform(_zoomCtrl.value);
+      final double s = s0 + (targetScale - s0) * k;
+      final Offset t = Offset.lerp(t0, targetT, k) ?? targetT;
+      _transform.value = _zoomMatrix(s, t);
+    }
+
+    void onStatus(AnimationStatus st) {
+      if (st == AnimationStatus.completed) {
+        _stopZoomAnim();
+        if (mounted && (_zoom - targetScale).abs() > 0.01) {
+          setState(() => _zoom = targetScale);
+        }
+      }
+    }
+
+    _zoomTick = tick;
+    _zoomStatus = onStatus;
+    _zoomCtrl
+      ..value = 0
+      ..addListener(tick)
+      ..addStatusListener(onStatus)
+      ..forward();
+  }
+
+  /// 把前后一屏的页面位图提前渲染好（1 倍清晰度），翻页时直接有图。
+  void _preloadAround(int page) {
+    final PdfPageImageStore? store = _pageStore;
+    if (store == null || widget.book.isImage) {
+      return;
+    }
+    if (_fitPageWidth <= 0) {
+      return;
+    }
+    final double px = _fitPageWidth * _dpr;
+    final int step = _spread ? 2 : 1;
+    final int next = page + step;
+    final int prev = page - step;
+    if (next <= _pageCount) {
+      store.ensure(next, px);
+    }
+    if (prev >= 1) {
+      store.ensure(prev, px);
+    }
+  }
+
+  /// 手势收尾：判断是回到整页翻页，还是放大后停在当前倍数。
   void _handleInteractionEnd(ScaleEndDetails d) {
     final double s = _transform.value.getMaxScaleOnAxis();
     final double dx = _swipeDx;
@@ -750,80 +844,34 @@ class _ReaderScreenState extends State<ReaderScreen>
     _pointers = 1;
     _swipeByFinger = false;
 
-    // 有缩放：折算成布局缩放，页面重新渲染保持清晰。
-    // 阈值放到 3%：小幅捏合也认，不再「捏了等于没捏」。
-    if ((s - 1.0).abs() >= 0.03) {
-      _applyPinch(s);
-      return;
-    }
-    // 放大状态下的拖动就是平移，不动它。
-    if (_zoom > 1.05) {
-      return;
-    }
-    // 单指横滑超过宽度 12% 就翻页：手模式照旧；笔模式下用 Apple Pencil 写字时
-    // 手指照样能横滑翻页（只认纯手指，笔迹和手掌压屏不会误翻）。
-    final double w = _bodySize.width;
-    if (pointers <= 1 &&
-        (_tool == ReaderTool.hand || byFinger) &&
-        w > 0 &&
-        dx.abs() > w * 0.12) {
-      if (dx < 0) {
-        _step(_spread ? 2 : 1);
-      } else {
-        _step(_spread ? -2 : -1);
+    if (s < 1.03) {
+      // 回到 1 倍：清掉手势残留的平移，再判断是不是单指横滑翻页。
+      if (s != 1.0) {
+        _transform.value = Matrix4.identity();
+      }
+      if (_zoom != 1.0) {
+        setState(() => _zoom = 1.0);
+      }
+      // 单指横滑超过宽度 12% 就翻页：手模式照旧；笔模式下只认纯手指，
+      // Apple Pencil 写字、手掌压屏不会误翻。
+      final double w = _bodySize.width;
+      if (pointers <= 1 &&
+          (_tool == ReaderTool.hand || byFinger) &&
+          w > 0 &&
+          dx.abs() > w * 0.12) {
+        if (dx < 0) {
+          _step(_spread ? 2 : 1);
+        } else {
+          _step(_spread ? -2 : -1);
+        }
       }
       return;
     }
-    // 没翻页就把跟手的位移弹回原位。
-    _transform.value = Matrix4.identity();
-  }
-
-  /// 双指捏合松手：把视觉缩放折算成布局缩放，页面按新尺寸重渲染才不糊。
-  ///
-  /// 关键点：换布局（setState）和重置视觉变换必须在**同一帧**里一起提交。
-  /// 以前变换放在 addPostFrameCallback 里改，中间那一帧页面已经按新尺寸排好了、
-  /// 变换却还挂着捏合的比例，等于「放大两次再弹回去」，看着就是抖一下。
-  void _applyPinch(double s) {
-    final Matrix4 m = _transform.value;
-    final Size vp = _bodySize;
-    final Size content = _contentSize;
-    if (vp.isEmpty || content.width <= 0 || content.height <= 0) {
-      return;
+    // 放大状态：变换矩阵原样保留（捏合结果 / 平移位置都不跳），
+    // 只记下倍数让页面在后台补清晰图。
+    if ((s - _zoom).abs() > 0.01) {
+      setState(() => _zoom = s);
     }
-    final double bw = math.max(content.width, vp.width);
-    final double bh = math.max(content.height, vp.height);
-    final double ox = (bw - content.width) / 2;
-    final double oy = (bh - content.height) / 2;
-    final t3 = m.getTranslation();
-    final Offset c =
-        (Offset(vp.width / 2, vp.height / 2) - Offset(t3.x, t3.y)) / s;
-    final double ux = ((c.dx - ox) / content.width).clamp(0.0, 1.0);
-    final double uy = ((c.dy - oy) / content.height).clamp(0.0, 1.0);
-
-    final double next = (_zoom * s).clamp(1.0, 4.0);
-    // 被上下限夹掉的那部分比例不生效，用 eff 算新尺寸才不会跳。
-    final double eff = next / _zoom;
-    if ((eff - 1.0).abs() < 0.001) {
-      _transform.value = Matrix4.identity();
-      return;
-    }
-
-    // 新布局下页面（含留白居中）的实际尺寸，直接按 eff 推出来，不用等下一帧量。
-    final Size nc = Size(content.width * eff, content.height * eff);
-    final double nbw = math.max(nc.width, vp.width);
-    final double nbh = math.max(nc.height, vp.height);
-    final double nox = (nbw - nc.width) / 2;
-    final double noy = (nbh - nc.height) / 2;
-    double tx = vp.width / 2 - (ux * nc.width + nox);
-    double ty = vp.height / 2 - (uy * nc.height + noy);
-    tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
-    ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
-
-    // 同帧提交：先换布局，再立刻把视觉变换归零 + 补平移。
-    setState(() => _zoom = next);
-    _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
-    // 新尺寸下的内容尺寸这一帧还没量出来，先按推算值更新，避免下一次手势用旧值。
-    _contentSize = nc;
   }
 
   Widget _buildPage(int pageNumber, double width, double height) {
@@ -849,12 +897,11 @@ class _ReaderScreenState extends State<ReaderScreen>
             RepaintBoundary(
               child: widget.book.isImage
                   ? _buildPhoto(page)
-                  : PdfPageView(
-                      document: _doc!,
-                      pageNumber: page,
-                      // 上限抬高，同一页在放大后尽量少触发重渲染（重渲染那几帧是白纸）。
-                      maximumDpi: 400,
-                      backgroundColor: Colors.white,
+                  : PdfPageImage(
+                      key: ValueKey<int>(page),
+                      store: _pageStore!,
+                      page: page,
+                      zoom: _zoom,
                     ),
             ),
             RepaintBoundary(
@@ -866,7 +913,8 @@ class _ReaderScreenState extends State<ReaderScreen>
                 tool: _tool,
                 color: _color,
                 strokeWidth: _widthValue / 1000,
-                allowFingerDrawing: _allowFingerDrawing,
+                // 放大之后手指专职拖动画面，笔照样能写。
+                allowFingerDrawing: _allowFingerDrawing && _zoom <= 1.01,
                 onChanged: () {
                   if (mounted) {
                     setState(() {});
