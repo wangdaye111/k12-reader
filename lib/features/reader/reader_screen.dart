@@ -43,7 +43,8 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends State<ReaderScreen> {
+class _ReaderScreenState extends State<ReaderScreen>
+    with SingleTickerProviderStateMixin {
   PdfDocument? _doc;
   String? _error;
   late int _page = widget.initialPage;
@@ -115,6 +116,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void initState() {
     super.initState();
+    // 翻页滑动：180ms 太急、300ms 又拖，240ms 接近纸页推过去的手感。
+    _flipCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      value: 1,
+    )..addStatusListener((AnimationStatus s) {
+        if (s == AnimationStatus.completed && mounted) {
+          setState(() => _flipFrom = null);
+        }
+      });
     _defaultFingerDrawing =
         kIsWeb ||
         defaultTargetPlatform == TargetPlatform.windows ||
@@ -148,6 +159,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _shell?.inkVisible.value = false;
     _shell = null;
     _transform.dispose();
+    _flipCtrl.dispose();
     _stripScroll.dispose();
     _doc?.dispose();
     SystemChrome.setEnabledSystemUIMode(
@@ -245,6 +257,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return _page + 1 <= _pageCount ? 2 : 1;
   }
 
+  /// 翻页滑动动画：0 → 1 期间旧页向左/右滑出、新页从反方向推入。
+  late final AnimationController _flipCtrl;
+
+  /// 翻页时正在滑出的那一页；动画结束后清空。
+  int? _flipFrom;
+
+  /// 翻页方向：1 往后翻（内容向左走），-1 往前翻。
+  int _flipDir = 1;
+
   void _goTo(int page) {
     if (_pageCount == 0) {
       return;
@@ -253,10 +274,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (target == _page) {
       return;
     }
+    final int delta = target - _page;
+    // 一次跨很多页（跳页、点缩略图）就不做滑动，避免一长串页面一起飞。
+    final bool animate = delta.abs() <= 2;
     setState(() {
+      if (animate) {
+        _flipFrom = _page;
+        _flipDir = delta > 0 ? 1 : -1;
+      } else {
+        _flipFrom = null;
+      }
       _page = target;
       _transform.value = Matrix4.identity();
     });
+    if (animate) {
+      _flipCtrl.forward(from: 0);
+    } else {
+      _flipCtrl.value = 1;
+    }
   }
 
   void _step(int delta) => _goTo(_page + delta);
@@ -487,23 +522,81 @@ class _ReaderScreenState extends State<ReaderScreen> {
               child: SizedBox(
                 width: math.max(total, constraints.maxWidth),
                 height: math.max(height, constraints.maxHeight),
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (var i = 0; i < shown; i++)
-                        Padding(
-                          padding: EdgeInsets.only(right: i == 0 ? gap : 0),
-                          child: _buildPage(_page + i, width, height),
-                        ),
-                    ],
-                  ),
-                ),
+                child: _buildFlipStack(constraints),
               ),
             ),
           );
         },
       ),
+    );
+  }
+
+  /// 一「屏」页面：按 [firstPage] 的比例算好尺寸，单页或双页并排都走这里。
+  Widget _buildPagesLayer(int firstPage, BoxConstraints constraints) {
+    final double ratio = _ratioOf(firstPage);
+    int shown = _shownPages;
+    if (firstPage + shown - 1 > _pageCount) {
+      shown = math.max(1, _pageCount - firstPage + 1);
+    }
+    final double gap = shown > 1 ? 14 : 0;
+
+    double height = constraints.maxHeight;
+    double width = height * ratio;
+    double total = width * shown + gap * (shown - 1);
+    if (total > constraints.maxWidth) {
+      width = (constraints.maxWidth - gap * (shown - 1)) / shown;
+      height = width / ratio;
+      total = width * shown + gap * (shown - 1);
+    }
+    width *= _zoom;
+    height *= _zoom;
+
+    return Center(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var i = 0; i < shown; i++)
+            Padding(
+              padding: EdgeInsets.only(right: i == 0 ? gap : 0),
+              child: _buildPage(firstPage + i, width, height),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 翻页滑动：旧页顺着手势方向滑出去，新页从另一边推上来。
+  Widget _buildFlipStack(BoxConstraints constraints) {
+    return AnimatedBuilder(
+      animation: _flipCtrl,
+      builder: (BuildContext context, Widget? _) {
+        final int? from = _flipFrom;
+        final double raw = _flipCtrl.value.clamp(0.0, 1.0);
+        if (from == null || raw >= 1.0) {
+          return _buildPagesLayer(_page, constraints);
+        }
+        final double t = Curves.easeOutCubic.transform(raw);
+        return Stack(
+          children: <Widget>[
+            // 旧页：沿手势方向滑出（往后翻是往左走）。
+            Positioned.fill(
+              child: FractionalTranslation(
+                translation: Offset(-_flipDir * t, 0),
+                child: IgnorePointer(
+                  child: _buildPagesLayer(from, constraints),
+                ),
+              ),
+            ),
+            // 新页：从反方向推入，滑到位才结束。
+            Positioned.fill(
+              child: FractionalTranslation(
+                translation: Offset(_flipDir * (1 - t), 0),
+                child: _buildPagesLayer(_page, constraints),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
