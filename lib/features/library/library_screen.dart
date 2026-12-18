@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/catalog_repository.dart';
 import '../../models/book.dart';
 import '../../services/annotation_store.dart';
+import '../../services/app_updater.dart';
 import '../../services/book_store.dart';
 import '../../services/material_library.dart';
 import '../../theme/app_theme.dart';
@@ -45,6 +46,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _keyword = '';
 
   final TextEditingController _searchController = TextEditingController();
+
+  bool _checkingUpdate = false;
 
   @override
   void dispose() {
@@ -621,6 +624,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ],
             ),
           ],
+          const SizedBox(height: 20),
+          Container(height: 1, color: AppTheme.border),
+          const SizedBox(height: 14),
+          _buildUpdateEntry(),
         ],
       ),
     );
@@ -628,6 +635,126 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return content;
     }
     return SingleChildScrollView(child: content);
+  }
+
+  Widget _buildUpdateEntry() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: _checkingUpdate ? null : _checkUpdate,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          foregroundColor: AppTheme.textSecondary,
+          side: const BorderSide(color: AppTheme.border),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        ),
+        icon: _checkingUpdate
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.system_update_alt, size: 16),
+        label: Text(
+          _checkingUpdate ? '正在检查更新…' : '检查更新  ·  v$kAppVersion',
+          style: const TextStyle(fontSize: 12),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkUpdate() async {
+    if (_checkingUpdate) {
+      return;
+    }
+    setState(() => _checkingUpdate = true);
+    try {
+      AppUpdateInfo info;
+      try {
+        info = await AppUpdater.fetchLatest();
+      } catch (e) {
+        if (!mounted) {
+          return;
+        }
+        await showDialog<void>(
+          context: context,
+          builder: (BuildContext context) => AlertDialog(
+            title: const Text('检查更新失败'),
+            content: Text('连不上更新服务器，请检查网络后再试。\n$e'),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      if (!AppUpdater.isNewer(info)) {
+        await showDialog<void>(
+          context: context,
+          builder: (BuildContext context) => AlertDialog(
+            title: const Text('已是最新版本'),
+            content: Text('当前版本 v$kAppVersion（build $kAppBuild），没有可用的更新。'),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('好的'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+      final String notes = info.notes.trim();
+      final bool? go = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: Text('发现新版本 v${info.version}'),
+          content: Text(
+            '${notes.isEmpty ? '更新内容：细节优化与修复。' : notes}\n\n'
+            '大小约 ${info.sizeMb.toStringAsFixed(0)} MB。\n'
+            '点击「立即更新」会交给 TrollStore 下载并覆盖安装，教材、笔记和批注都会保留。',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('稍后'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.accent),
+              child: const Text('立即更新'),
+            ),
+          ],
+        ),
+      );
+      if (go != true) {
+        return;
+      }
+      final bool ok = await AppUpdater.installIpa(info.ipaUrl);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? '已交给 TrollStore 下载安装，完成后会弹出安装确认，数据会保留。'
+                : '没能唤起 TrollStore：请到 TrollStore 设置里打开「URL Scheme Enabled」后重试。',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
   }
 
   Widget _groupTitle(String text) => Padding(

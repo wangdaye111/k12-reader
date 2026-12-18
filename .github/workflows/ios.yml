@@ -56,3 +56,111 @@ jobs:
           path: k12_reader-unsigned.ipa
           retention-days: 14
           compression-level: 0
+
+  publish:
+    # 编译完成后自动把 IPA 分片上传到 EchoSync 公网域名（echosync.top），并更新 update.json
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout (for pubspec version)
+        uses: actions/checkout@v4
+
+      - name: Download built IPA
+        uses: actions/download-artifact@v4
+        with:
+          pattern: k12_reader-unsigned-ipa-*
+          path: dist
+
+      - name: Pick IPA and publish to echosync.top
+        env:
+          K12_UPLOAD_TOKEN: ${{ secrets.K12_UPLOAD_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+
+          token = os.environ.get("K12_UPLOAD_TOKEN", "").strip()
+          if not token:
+              sys.exit("missing secret K12_UPLOAD_TOKEN")
+
+          # 选包：优先 Intel 队列产物，没有就用任意一个
+          cand = "dist/k12_reader-unsigned-ipa-macos-15-intel/k12_reader-unsigned.ipa"
+          if not os.path.isfile(cand):
+              found = []
+              for root, _, files in os.walk("dist"):
+                  if "k12_reader-unsigned.ipa" in files:
+                      found.append(os.path.join(root, "k12_reader-unsigned.ipa"))
+              if not found:
+                  sys.exit("no IPA artifact found")
+              cand = found[0]
+          ipa = cand
+          print("IPA:", ipa, os.path.getsize(ipa), "bytes")
+
+          pub = open("pubspec.yaml", encoding="utf-8").read()
+          m = re.search(r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+(\d+)\s*$", pub, re.M)
+          if not m:
+              sys.exit("cannot parse version from pubspec.yaml")
+          version, build = m.group(1), m.group(2)
+
+          try:
+              notes = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          except Exception:
+              notes = ""
+
+          size = os.path.getsize(ipa)
+          h = hashlib.sha256()
+          with open(ipa, "rb") as f:
+              while True:
+                  b = f.read(1024 * 1024)
+                  if not b:
+                      break
+                  h.update(b)
+          sha = h.hexdigest()
+          print("version=%s build=%s size=%d sha256=%s" % (version, build, size, sha))
+
+          base = "https://echosync.top/k12"
+          CHUNK = 32 * 1024 * 1024
+
+          def post(url, data=b"", timeout=300):
+              last = None
+              for attempt in range(1, 4):
+                  try:
+                      req = urllib.request.Request(url, data=data, method="POST")
+                      req.add_header("X-K12-Token", token)
+                      req.add_header("Content-Type", "application/octet-stream")
+                      with urllib.request.urlopen(req, timeout=timeout) as r:
+                          body = r.read().decode("utf-8", "replace")
+                      return json.loads(body)
+                  except Exception as exc:
+                      last = exc
+                      print("retry %d %s: %s" % (attempt, url.split("?")[0], exc), flush=True)
+                      time.sleep(3 * attempt)
+              raise SystemExit("POST failed: %s (%s)" % (url.split("?")[0], last))
+
+          q = urllib.parse.urlencode({"version": version, "build": build, "notes": notes})
+          chunks = (size + CHUNK - 1) // CHUNK
+          init = post(base + "/publish/init?%s&chunks=%d&size=%d&sha256=%s"
+                      % (q, chunks, size, sha))
+          if not init.get("ok"):
+              sys.exit("init failed: %r" % init)
+          uid = init["upload_id"]
+          print("upload_id:", uid, flush=True)
+
+          idx = 0
+          with open(ipa, "rb") as f:
+              while True:
+                  part = f.read(CHUNK)
+                  if not part:
+                      break
+                  res = post(base + "/publish/chunk?upload_id=%s&index=%d" % (uid, idx), part)
+                  if not res.get("ok"):
+                      sys.exit("chunk %d failed: %r" % (idx, res))
+                  print("chunk %d sent (%d bytes)" % (idx, len(part)), flush=True)
+                  idx += 1
+
+          fin = post(base + "/publish/finish?upload_id=%s" % uid, timeout=600)
+          if not fin.get("ok"):
+              sys.exit("finish failed: %r" % fin)
+          print("published:", json.dumps(fin.get("update"), ensure_ascii=False))
+          PY
