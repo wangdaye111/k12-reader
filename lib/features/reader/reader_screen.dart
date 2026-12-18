@@ -75,9 +75,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
   /// 底部悬浮细条是否展开成完整工具面板。
   bool _panelOpen = false;
 
-  /// 左上角页码胶囊是否展开成顶栏（返回、页码、单双页、缩略图、全屏）。
-  bool _topOpen = false;
-
   /// 底部缩略图胶片条（像幻灯片的浏览视图），翻到某页不用一页页点。
   bool _stripOpen = false;
   final ScrollController _stripScroll = ScrollController();
@@ -268,7 +265,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _chromeVisible = visible;
       _panelOpen = false;
-      _topOpen = false;
     });
     // 上课模式顺带隐藏状态栏，避免投屏时把电量、时间一起给学生看。
     SystemChrome.setEnabledSystemUIMode(
@@ -732,12 +728,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   /// 一落笔就把展开的面板、顶栏收回去。
   void _closePopovers() {
-    if (!_panelOpen && !_topOpen) {
+    if (!_panelOpen) {
       return;
     }
     setState(() {
       _panelOpen = false;
-      _topOpen = false;
     });
   }
 
@@ -784,17 +779,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         top: 8,
         child: SafeArea(
           bottom: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              _buildCornerButton(),
-              if (_topOpen)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: _buildMenuPanel(),
-                ),
-            ],
-          ),
+          child: _buildNavPill(),
         ),
       ),
       // 右上角快捷钮：点一下弹出右侧整本缩略图（胶卷条）。展开时侧栏自己带「收起」，这里就不重复显示。
@@ -822,27 +807,28 @@ class _ReaderScreenState extends State<ReaderScreen> {
     ];
   }
 
-  /// 左上角很淡的「⋯」：不显示页码，只做一个安静的入口，点一下展开/收起功能键。
-  Widget _buildCornerButton() {
+  /// 左上角常驻的「返回 + 全屏」：不再收进「⋯」里，一眼就能点。
+  Widget _buildNavPill() {
     return _glass(
-      radius: 18,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => setState(() {
-            _topOpen = !_topOpen;
-            _panelOpen = false;
-          }),
-          child: SizedBox(
-            width: 36,
-            height: 36,
-            child: Icon(
-              _topOpen ? Icons.close : Icons.more_vert,
-              size: 18,
-              color: AppTheme.textSecondary,
+      radius: 20,
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(width: 2),
+            _IconAction(
+              tooltip: '返回书库',
+              icon: Icons.arrow_back,
+              onTap: () => Navigator.of(context).pop(),
             ),
-          ),
+            _IconAction(
+              tooltip: '全屏（工具栏收起来，投屏时用）',
+              icon: Icons.fullscreen,
+              onTap: () => _setChrome(false),
+            ),
+            const SizedBox(width: 2),
+          ],
         ),
       ),
     );
@@ -858,7 +844,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
           borderRadius: BorderRadius.circular(18),
           onTap: () {
             setState(() {
-              _topOpen = false;
               _panelOpen = false;
             });
             _toggleStrip();
@@ -881,33 +866,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  /// 点「⋯」后从左上角垂下的一排功能键：返回书库、全屏。
-  Widget _buildMenuPanel() {
-    return _glass(
-      radius: 24,
-      child: SizedBox(
-        height: 48,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(width: 2),
-            _IconAction(
-              tooltip: '返回书库',
-              icon: Icons.arrow_back,
-              onTap: () => Navigator.of(context).pop(),
-            ),
-            _IconAction(
-              tooltip: '全屏（工具栏收起来，投屏时用）',
-              icon: Icons.fullscreen,
-              onTap: () => _setChrome(false),
-            ),
-            const SizedBox(width: 4),
-          ],
         ),
       ),
     );
@@ -956,7 +914,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 compact: true,
                 onTap: () => setState(() {
                   _panelOpen = true;
-                  _topOpen = false;
                 }),
               ),
             ],
@@ -974,7 +931,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         radius: 16,
         onTap: () => setState(() {
           _panelOpen = true;
-          _topOpen = false;
         }),
         child: SizedBox(
           width: 30,
