@@ -10,9 +10,11 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../models/book.dart';
 import '../../services/annotation_store.dart';
 import '../../services/material_library.dart';
+import '../../services/pen_presets.dart';
 import '../../theme/app_theme.dart';
 import '../pad/app_shell.dart';
 import 'annotation_layer.dart';
+import 'preset_pen_bar.dart';
 
 const List<Color> _palette = <Color>[
   Color(0xFF1B1F24),
@@ -65,6 +67,12 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   /// 网课默认笔迹加粗：共享屏幕会压实细线，默认值按「看得清」而不是「好看」。
   double _widthValue = 4.5;
+
+  /// 常驻的几支预设笔（颜色 + 粗细），和草稿纸共用同一份存储。
+  List<PenPreset> _presets = PenPresetStore.defaults;
+
+  /// 当前用的是第几格预设；手动改颜色或粗细后变回 null。
+  int? _presetIndex;
 
   late final bool _defaultFingerDrawing;
   late bool _allowFingerDrawing;
@@ -133,6 +141,12 @@ class _ReaderScreenState extends State<ReaderScreen>
         defaultTargetPlatform == TargetPlatform.linux;
     _allowFingerDrawing = _defaultFingerDrawing;
     _open();
+    // 预设笔从本地读；读不到就用默认那四支。
+    PenPresetStore.load().then((List<PenPreset> list) {
+      if (mounted) {
+        setState(() => _presets = list);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
@@ -306,6 +320,37 @@ class _ReaderScreenState extends State<ReaderScreen>
       SystemUiMode.manual,
       overlays: visible ? SystemUiOverlay.values : <SystemUiOverlay>[],
     );
+  }
+
+  /// 点某一格预设：颜色 + 粗细一起换上，并且直接切回笔。
+  void _applyPreset(int index) {
+    if (index < 0 || index >= _presets.length) {
+      return;
+    }
+    final PenPreset p = _presets[index];
+    setState(() {
+      _tool = ReaderTool.pen;
+      _color = Color(p.colorValue);
+      _widthValue = p.width;
+      _presetIndex = index;
+    });
+  }
+
+  /// 长按某一格：把当前的颜色和粗细盖进这一格，并写回本地。
+  void _savePresetHere(int index) {
+    if (index < 0 || index >= _presets.length) {
+      return;
+    }
+    final List<PenPreset> next = List<PenPreset>.of(_presets);
+    next[index] = PenPreset(
+      colorValue: _color.toARGB32(),
+      width: _widthValue,
+    );
+    setState(() {
+      _presets = next;
+      _presetIndex = index;
+    });
+    PenPresetStore.save(next);
   }
 
   Future<void> _confirmClear() async {
@@ -989,7 +1034,14 @@ class _ReaderScreenState extends State<ReaderScreen>
                   onTap: () => setState(() => _tool = tool),
                 ),
               const _VDivider(compact: true),
-              _buildColorDot(),
+              // 常驻三支预设笔：点一下颜色+粗细一起换，省得每次重调。
+              PresetPenBar(
+                presets: _presets,
+                selected: _presetIndex,
+                count: 3,
+                onSelect: _applyPreset,
+                onSave: _savePresetHere,
+              ),
               const _VDivider(compact: true),
               _IconAction(
                 tooltip: '撤销',
@@ -1021,37 +1073,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  /// 细条上的当前颜色圆点，点一下展开色板和笔宽。
-  Widget _buildColorDot() {
-    return Tooltip(
-      message: '颜色 / 笔宽',
-      child: InkResponse(
-        radius: 16,
-        onTap: () => setState(() {
-          _panelOpen = true;
-        }),
-        child: SizedBox(
-          width: 30,
-          height: 30,
-          child: Center(
-            child: Container(
-              width: 16,
-              height: 16,
-              decoration: BoxDecoration(
-                color: _color,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: Colors.black.withValues(alpha: 0.10),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 展开后的完整面板：9 种工具、6 色、笔宽、撤销/重做/清空、防误触、收起。
+  /// 展开后的完整面板：9 种工具、预设笔、6 色、笔宽、撤销/重做/清空、防误触、收起。
   Widget _buildToolPanel() {
     final AnnotationLayerState? layer = _currentLayer;
     return _glass(
@@ -1071,12 +1093,25 @@ class _ReaderScreenState extends State<ReaderScreen>
                   onTap: () => setState(() => _tool = tool),
                 ),
               const _VDivider(),
+              // 四支预设笔：长按任意一格就能把当前颜色 + 粗细存进去。
+              PresetPenBar(
+                presets: _presets,
+                selected: _presetIndex,
+                count: 4,
+                onSelect: _applyPreset,
+                onSave: _savePresetHere,
+              ),
+              const _VDivider(),
               for (final Color c in _palette)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: InkWell(
                     customBorder: const CircleBorder(),
-                    onTap: () => setState(() => _color = c),
+                    onTap: () => setState(() {
+                      _color = c;
+                      // 手动挑了颜色就不再算「用着某一格预设」。
+                      _presetIndex = null;
+                    }),
                     child: Container(
                       width: 24,
                       height: 24,
@@ -1109,8 +1144,10 @@ class _ReaderScreenState extends State<ReaderScreen>
                     min: 1.5,
                     max: 14,
                     divisions: 25,
-                    onChanged: (double v) =>
-                        setState(() => _widthValue = v),
+                    onChanged: (double v) => setState(() {
+                      _widthValue = v;
+                      _presetIndex = null;
+                    }),
                   ),
                 ),
               ),
