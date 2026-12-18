@@ -529,9 +529,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _handleDoubleTap() {
     if (_zoom > 1.05) {
       setState(() => _zoom = 1.0);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _transform.value = Matrix4.identity();
-      });
+      _transform.value = Matrix4.identity();
       return;
     }
     final Size vp = _bodySize;
@@ -547,20 +545,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final double uy = ((_doubleTapAt.dy - oy) / content.height).clamp(0.0, 1.0);
 
     const double target = 2.4;
+    final double cw = content.width * target;
+    final double ch = content.height * target;
+    final double nbw = math.max(cw, vp.width);
+    final double nbh = math.max(ch, vp.height);
+    final double nox = (nbw - cw) / 2;
+    final double noy = (nbh - ch) / 2;
+    double tx = vp.width / 2 - (ux * cw + nox);
+    double ty = vp.height / 2 - (uy * ch + noy);
+    tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
+    ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
+    // 换布局与重置变换同帧提交，避免放大瞬间「抖一下」。
     setState(() => _zoom = target);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final double cw = content.width * target;
-      final double ch = content.height * target;
-      final double nbw = math.max(cw, vp.width);
-      final double nbh = math.max(ch, vp.height);
-      final double nox = (nbw - cw) / 2;
-      final double noy = (nbh - ch) / 2;
-      double tx = vp.width / 2 - (ux * cw + nox);
-      double ty = vp.height / 2 - (uy * ch + noy);
-      tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
-      ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
-      _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
-    });
+    _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
+    _contentSize = Size(cw, ch);
   }
 
   /// 手势收尾：先看是不是捏合缩放，再判断单指横滑要不要翻页。
@@ -574,7 +572,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _swipeByFinger = false;
 
     // 有缩放：折算成布局缩放，页面重新渲染保持清晰。
-    if ((s - 1.0).abs() >= 0.08) {
+    // 阈值放到 3%：小幅捏合也认，不再「捏了等于没捏」。
+    if ((s - 1.0).abs() >= 0.03) {
       _applyPinch(s);
       return;
     }
@@ -601,6 +600,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   /// 双指捏合松手：把视觉缩放折算成布局缩放，页面按新尺寸重渲染才不糊。
+  ///
+  /// 关键点：换布局（setState）和重置视觉变换必须在**同一帧**里一起提交。
+  /// 以前变换放在 addPostFrameCallback 里改，中间那一帧页面已经按新尺寸排好了、
+  /// 变换却还挂着捏合的比例，等于「放大两次再弹回去」，看着就是抖一下。
   void _applyPinch(double s) {
     final Matrix4 m = _transform.value;
     final Size vp = _bodySize;
@@ -619,19 +622,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final double uy = ((c.dy - oy) / content.height).clamp(0.0, 1.0);
 
     final double next = (_zoom * s).clamp(1.0, 4.0);
+    // 被上下限夹掉的那部分比例不生效，用 eff 算新尺寸才不会跳。
+    final double eff = next / _zoom;
+    if ((eff - 1.0).abs() < 0.001) {
+      _transform.value = Matrix4.identity();
+      return;
+    }
+
+    // 新布局下页面（含留白居中）的实际尺寸，直接按 eff 推出来，不用等下一帧量。
+    final Size nc = Size(content.width * eff, content.height * eff);
+    final double nbw = math.max(nc.width, vp.width);
+    final double nbh = math.max(nc.height, vp.height);
+    final double nox = (nbw - nc.width) / 2;
+    final double noy = (nbh - nc.height) / 2;
+    double tx = vp.width / 2 - (ux * nc.width + nox);
+    double ty = vp.height / 2 - (uy * nc.height + noy);
+    tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
+    ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
+
+    // 同帧提交：先换布局，再立刻把视觉变换归零 + 补平移。
     setState(() => _zoom = next);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final Size nc = _contentSize;
-      final double nbw = math.max(nc.width, vp.width);
-      final double nbh = math.max(nc.height, vp.height);
-      final double nox = (nbw - nc.width) / 2;
-      final double noy = (nbh - nc.height) / 2;
-      double tx = vp.width / 2 - (ux * nc.width + nox);
-      double ty = vp.height / 2 - (uy * nc.height + noy);
-      tx = tx.clamp(math.min(0.0, vp.width - nbw), 0.0);
-      ty = ty.clamp(math.min(0.0, vp.height - nbh), 0.0);
-      _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
-    });
+    _transform.value = Matrix4.identity()..translateByDouble(tx, ty, 0, 1);
+    // 新尺寸下的内容尺寸这一帧还没量出来，先按推算值更新，避免下一次手势用旧值。
+    _contentSize = nc;
   }
 
   Widget _buildPage(int pageNumber, double width, double height) {
@@ -660,7 +673,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   : PdfPageView(
                       document: _doc!,
                       pageNumber: page,
-                      maximumDpi: 300,
+                      // 上限抬高，同一页在放大后尽量少触发重渲染（重渲染那几帧是白纸）。
+                      maximumDpi: 400,
                       backgroundColor: Colors.white,
                     ),
             ),
