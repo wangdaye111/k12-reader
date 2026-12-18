@@ -32,6 +32,12 @@ class PenPreset {
 class PenPresetStore {
   static const String _key = 'k12_pen_presets_v1';
 
+  /// 最多能存几支：再多工具条就排不下了。
+  static const int limit = 6;
+
+  /// 至少留两支，不然删到空就没得点了。
+  static const int minCount = 2;
+
   /// 默认四支：黑色细笔写字、红色细笔批注、蓝色中号画线、黄色粗笔标重点。
   static const List<PenPreset> defaults = <PenPreset>[
     PenPreset(colorValue: 0xFF1B1F24, width: 3.0),
