@@ -227,7 +227,8 @@ class GlobalInkPainter extends CustomPainter {
     for (var i = 1; i < points.length; i++) {
       final StrokePoint sp = points[i];
       final Offset cur = Offset(sp.x * size.width, sp.y * size.height);
-      paint.strokeWidth = baseWidth * (0.55 + 0.75 * sp.pressure);
+      // 压感不参与线宽：批注要一样粗，投影时才不会忽粗忽细。
+      paint.strokeWidth = baseWidth;
       canvas.drawLine(prev, cur, paint);
       prev = cur;
     }

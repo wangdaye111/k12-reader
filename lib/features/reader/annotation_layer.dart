@@ -1024,12 +1024,13 @@ void _paintStroke(
     return;
   }
 
-  // 钢笔：按压力逐段变宽，用中点二次贝塞尔把折线磨圆，笔尖始终画到最新点。
+  // 教学批注要的是「从头到尾一样粗」的干净线条，所以不再随压力变宽：
+  // 压感只影响手写手感，不落到笔迹上（讲课投影时一闪粗一闪细很花）。
+  // 仍然按中点二次贝塞尔把折线磨圆，笔尖画到最新点。
   final List<Offset> p = <Offset>[
     for (final StrokePoint pt in points) toPx(pt),
   ];
-  double widthAt(StrokePoint pt) =>
-      math.max(0.8, base * (0.55 + 0.9 * pt.pressure.clamp(0.05, 1.0)));
+  double widthAt(StrokePoint _) => math.max(0.8, base);
 
   if (p.length == 1) {
     final double r = math.max(0.8, widthAt(points.first) / 2);

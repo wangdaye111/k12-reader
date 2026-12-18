@@ -305,6 +305,7 @@ class _ScratchPadState extends State<ScratchPad> {
                       onSave: _savePresetHere,
                       onAdd: _addPreset,
                       onDelete: _deletePreset,
+                      showWidth: true,
                     ),
                     const _VDivider(),
                     for (final Color c in _palette)
