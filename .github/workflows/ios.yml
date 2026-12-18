@@ -11,6 +11,11 @@ jobs:
     # 编译 + 打包 + 分片上传到 echosync.top 在同一个 job 里连续完成。
     runs-on: macos-15-intel
     timeout-minutes: 90
+    permissions:
+      contents: write
+    concurrency:
+      group: build-ipa
+      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,89 +58,39 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      - name: Publish to echosync.top
+      # 发布到 GitHub Release：MIKE 的 EchoSync 会定时拉取最新 Release 并落盘到 echosync.top/k12。
+      # 不走公网分片上传（MIKE 家宽上行到 Cloudflare 隧道只有 ~100KB/s，391MB 要传 1 小时）。
+      - name: Publish GitHub Release
         env:
-          K12_UPLOAD_TOKEN: ${{ secrets.K12_UPLOAD_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
-
-          token = os.environ.get("K12_UPLOAD_TOKEN", "").strip()
-          if not token:
-              sys.exit("missing secret K12_UPLOAD_TOKEN")
-
-          ipa = "k12_reader-unsigned.ipa"
-          if not os.path.isfile(ipa):
-              sys.exit("IPA not found: " + ipa)
-          print("IPA:", ipa, os.path.getsize(ipa), "bytes")
-
-          pub = open("pubspec.yaml", encoding="utf-8").read()
-          m = re.search(r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+(\d+)\s*$", pub, re.M)
-          if not m:
-              sys.exit("cannot parse version from pubspec.yaml")
-          version, build = m.group(1), m.group(2)
-
-          try:
-              notes = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
-          except Exception:
-              notes = ""
-
-          size = os.path.getsize(ipa)
-          h = hashlib.sha256()
-          with open(ipa, "rb") as f:
-              while True:
-                  b = f.read(1024 * 1024)
-                  if not b:
-                      break
-                  h.update(b)
-          sha = h.hexdigest()
-          print("version=%s build=%s size=%d sha256=%s" % (version, build, size, sha))
-
-          base = "https://echosync.top/k12"
-          CHUNK = 32 * 1024 * 1024
-
-          def post(url, data=b"", timeout=300):
-              last = None
-              for attempt in range(1, 4):
-                  try:
-                      req = urllib.request.Request(url, data=data, method="POST")
-                      req.add_header("X-K12-Token", token)
-                      req.add_header("Content-Type", "application/octet-stream")
-                      # Cloudflare 会拦截默认的 Python-urllib UA（error 1010），必须带自定义 UA
-                      req.add_header("User-Agent", "k12-reader-ci/1.0")
-                      with urllib.request.urlopen(req, timeout=timeout) as r:
-                          body = r.read().decode("utf-8", "replace")
-                      return json.loads(body)
-                  except Exception as exc:
-                      last = exc
-                      print("retry %d %s: %s" % (attempt, url.split("?")[0], exc), flush=True)
-                      time.sleep(3 * attempt)
-              raise SystemExit("POST failed: %s (%s)" % (url.split("?")[0], last))
-
-          q = urllib.parse.urlencode({"version": version, "build": build, "notes": notes})
-          chunks = (size + CHUNK - 1) // CHUNK
-          init = post(base + "/publish/init?%s&chunks=%d&size=%d&sha256=%s"
-                      % (q, chunks, size, sha))
-          if not init.get("ok"):
-              sys.exit("init failed: %r" % init)
-          uid = init["upload_id"]
-          print("upload_id:", uid, flush=True)
-
-          idx = 0
-          with open(ipa, "rb") as f:
-              while True:
-                  part = f.read(CHUNK)
-                  if not part:
-                      break
-                  res = post(base + "/publish/chunk?upload_id=%s&index=%d" % (uid, idx), part)
-                  if not res.get("ok"):
-                      sys.exit("chunk %d failed: %r" % (idx, res))
-                  print("chunk %d sent (%d bytes)" % (idx, len(part)), flush=True)
-                  idx += 1
-
-          fin = post(base + "/publish/finish?upload_id=%s" % uid, timeout=600)
-          if not fin.get("ok"):
-              sys.exit("finish failed: %r" % fin)
-          print("published:", json.dumps(fin.get("update"), ensure_ascii=False))
+          IPA="k12_reader-unsigned.ipa"
+          VER=$(grep -E '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*//' | tr -d '\r' | tr -d ' ')
+          VERSION="${VER%%+*}"
+          BUILD="${VER##*+}"
+          if [ "$BUILD" = "$VER" ] || [ -z "$BUILD" ]; then BUILD=1; fi
+          NOTES=$(git log -1 --pretty=%s)
+          SIZE=$(stat -f%z "$IPA" 2>/dev/null || stat -c%s "$IPA")
+          SHA=$(shasum -a 256 "$IPA" | awk '{print $1}')
+          echo "version=$VERSION build=$BUILD size=$SIZE sha256=$SHA"
+          VERSION="$VERSION" BUILD="$BUILD" NOTES="$NOTES" SIZE="$SIZE" SHA="$SHA" python3 - <<'PY'
+          import json, os
+          info = {
+              "version": os.environ["VERSION"],
+              "build": int(os.environ["BUILD"]),
+              "notes": os.environ["NOTES"],
+              "size": int(os.environ["SIZE"]),
+              "sha256": os.environ["SHA"],
+          }
+          with open("update.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False))
           PY
+          TAG="v${VERSION}-b${BUILD}"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" "$IPA" "update.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "K12 Reader v${VERSION} (build ${BUILD})" \
+            --notes "$NOTES" --latest
+          echo "release published: $TAG"
