@@ -353,6 +353,45 @@ class _ReaderScreenState extends State<ReaderScreen>
     PenPresetStore.save(next);
   }
 
+  /// 末尾的「+」：把当前的颜色和粗细存成新的一支。
+  void _addPreset() {
+    if (_presets.length >= PenPresetStore.limit) {
+      return;
+    }
+    final List<PenPreset> next = <PenPreset>[
+      ..._presets,
+      PenPreset(colorValue: _color.toARGB32(), width: _widthValue),
+    ];
+    setState(() {
+      _presets = next;
+      _presetIndex = next.length - 1;
+    });
+    PenPresetStore.save(next);
+  }
+
+  /// 删掉某一格；至少保留两支。
+  void _deletePreset(int index) {
+    if (index < 0 ||
+        index >= _presets.length ||
+        _presets.length <= PenPresetStore.minCount) {
+      return;
+    }
+    final List<PenPreset> next = List<PenPreset>.of(_presets)..removeAt(index);
+    int? sel = _presetIndex;
+    if (sel != null) {
+      if (sel == index) {
+        sel = null;
+      } else if (sel > index) {
+        sel = sel - 1;
+      }
+    }
+    setState(() {
+      _presets = next;
+      _presetIndex = sel;
+    });
+    PenPresetStore.save(next);
+  }
+
   Future<void> _confirmClear() async {
     final AnnotationLayerState? layer = _currentLayer;
     final bool? ok = await showDialog<bool>(
@@ -1041,6 +1080,8 @@ class _ReaderScreenState extends State<ReaderScreen>
                 count: 3,
                 onSelect: _applyPreset,
                 onSave: _savePresetHere,
+                onAdd: _addPreset,
+                onDelete: _deletePreset,
               ),
               const _VDivider(compact: true),
               _IconAction(
@@ -1097,9 +1138,11 @@ class _ReaderScreenState extends State<ReaderScreen>
               PresetPenBar(
                 presets: _presets,
                 selected: _presetIndex,
-                count: 4,
+                count: PenPresetStore.limit,
                 onSelect: _applyPreset,
                 onSave: _savePresetHere,
+                onAdd: _addPreset,
+                onDelete: _deletePreset,
               ),
               const _VDivider(),
               for (final Color c in _palette)

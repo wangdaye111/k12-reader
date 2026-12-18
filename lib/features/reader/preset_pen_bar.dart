@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/pen_presets.dart';
 import '../../theme/app_theme.dart';
+import '../pad/raw_tap.dart';
 
-/// 常驻的几支「预设笔」：点一下就用这一格的颜色和粗细，长按把当前的颜色
-/// 和粗细存进这一格。阅读器和草稿纸共用。
+/// 常驻的几支「预设笔」：点一下就用这一格的颜色和粗细。
+///
+/// 长按某一格弹小menu：用当前笔覆盖这一格 / 删掉这一格。
+/// 末尾给一个「+」：把当前的颜色和粗细存成新的一支（最多 [PenPresetStore.limit] 支）。
 ///
 /// 点按判定走原始指针事件（和草稿纸顶栏一致）：InkWell 那种手势竞技场在
 /// Apple Pencil 下经常判不出点击。
@@ -17,6 +20,8 @@ class PresetPenBar extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onSave,
+    this.onAdd,
+    this.onDelete,
     this.count = 4,
     this.showDivider = false,
   });
@@ -28,8 +33,14 @@ class PresetPenBar extends StatelessWidget {
 
   final ValueChanged<int> onSelect;
 
-  /// 长按某一格：把当前颜色 + 粗细覆盖进去。
+  /// 长按某一格后选「用当前笔覆盖」。
   final ValueChanged<int> onSave;
+
+  /// 点末尾的「+」：新增一支。
+  final VoidCallback? onAdd;
+
+  /// 长按某一格后选「删除这支」。
+  final ValueChanged<int>? onDelete;
 
   final int count;
 
@@ -44,11 +55,14 @@ class PresetPenBar extends StatelessWidget {
         _PresetDot(
           preset: presets[i],
           selected: selected == i,
+          canDelete: onDelete != null && presets.length > PenPresetStore.minCount,
           onTap: () => onSelect(i),
-          onLongPress: () => onSave(i),
+          onSave: () => onSave(i),
+          onDelete: onDelete == null ? null : () => onDelete!(i),
         ),
       );
     }
+    final bool canAdd = onAdd != null && presets.length < PenPresetStore.limit;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -60,7 +74,47 @@ class PresetPenBar extends StatelessWidget {
             color: AppTheme.border,
           ),
         ...dots,
+        if (canAdd) _AddDot(onTap: onAdd!),
       ],
+    );
+  }
+}
+
+/// 末尾的「+」：把当前这支笔存成新的一支。
+class _AddDot extends StatelessWidget {
+  const _AddDot({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '加一支（用当前颜色和粗细）',
+      child: RawTap(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(15),
+        highlightRadius: BorderRadius.circular(15),
+        pressedHighlight: AppTheme.accent.withValues(alpha: 0.10),
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Center(
+            child: Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: AppTheme.border, width: 1.2),
+              ),
+              child: const Icon(
+                Icons.add,
+                size: 13,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -69,14 +123,18 @@ class _PresetDot extends StatefulWidget {
   const _PresetDot({
     required this.preset,
     required this.selected,
+    required this.canDelete,
     required this.onTap,
-    required this.onLongPress,
+    required this.onSave,
+    this.onDelete,
   });
 
   final PenPreset preset;
   final bool selected;
+  final bool canDelete;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback onSave;
+  final VoidCallback? onDelete;
 
   @override
   State<_PresetDot> createState() => _PresetDotState();
@@ -90,10 +148,12 @@ class _PresetDotState extends State<_PresetDot> {
   Timer? _holdTimer;
   bool _pressed = false;
   bool _fired = false;
+  OverlayEntry? _menu;
 
   @override
   void dispose() {
     _holdTimer?.cancel();
+    _closeMenu();
     super.dispose();
   }
 
@@ -111,10 +171,10 @@ class _PresetDotState extends State<_PresetDot> {
         return;
       }
       _fired = true;
-      widget.onLongPress();
       if (mounted) {
         setState(() => _pressed = false);
       }
+      _openMenu();
     });
   }
 
@@ -130,7 +190,7 @@ class _PresetDotState extends State<_PresetDot> {
     if (mounted) {
       setState(() => _pressed = false);
     }
-    if (!moved && !fired) {
+    if (!moved && !fired && _menu == null) {
       widget.onTap();
     }
   }
@@ -147,6 +207,100 @@ class _PresetDotState extends State<_PresetDot> {
     }
   }
 
+  // ---------------- 长按小菜单 ----------------
+
+  void _openMenu() {
+    final RenderBox? box = context.findRenderObject() as RenderBox?;
+    final OverlayState? overlay = Overlay.maybeOf(context);
+    if (box == null || overlay == null || _menu != null) {
+      // 没有 Overlay 的极端情况：直接按「覆盖」处理，至少不会没反应。
+      widget.onSave();
+      return;
+    }
+    final Offset at = box.localToGlobal(Offset.zero);
+    final Size dot = box.size;
+    final Size screen = MediaQuery.sizeOf(context);
+    const double cardW = 168;
+    const double rowH = 40;
+    final int rows = widget.canDelete ? 2 : 1;
+    final double cardH = rowH * rows + 8;
+    final double left = (at.dx + dot.width / 2 - cardW / 2)
+        .clamp(8.0, (screen.width - cardW - 8).clamp(8.0, screen.width));
+    // 默认弹在圆点上方，顶到边就改到下方。
+    final double below = at.dy + dot.height + 6;
+    final double above = at.dy - cardH - 6;
+    final double top = above >= 8 ? above : below;
+
+    _menu = OverlayEntry(
+      builder: (BuildContext ctx) {
+        return Stack(
+          children: <Widget>[
+            // 点空白处关掉菜单。
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (PointerDownEvent _) => _closeMenu(),
+                child: const SizedBox.expand(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: cardW,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.border),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.16),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _MenuRow(
+                        icon: Icons.brush_outlined,
+                        label: '用当前笔覆盖',
+                        onTap: () {
+                          _closeMenu();
+                          widget.onSave();
+                        },
+                      ),
+                      if (widget.canDelete)
+                        _MenuRow(
+                          icon: Icons.delete_outline,
+                          label: '删除这支',
+                          danger: true,
+                          onTap: () {
+                            _closeMenu();
+                            widget.onDelete?.call();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    overlay.insert(_menu!);
+  }
+
+  void _closeMenu() {
+    _menu?.remove();
+    _menu = null;
+  }
+
   @override
   Widget build(BuildContext context) {
     // 圆点的直径跟着粗细走，一眼能看出哪支细、哪支粗。
@@ -157,7 +311,7 @@ class _PresetDotState extends State<_PresetDot> {
       onPointerUp: _up,
       onPointerCancel: _cancel,
       child: Tooltip(
-        message: '点一下用这支 · 长按把当前颜色和粗细存进来',
+        message: '点一下用这支 · 长按管理（覆盖 / 删除）',
         child: Container(
           width: 30,
           height: 30,
@@ -182,6 +336,51 @@ class _PresetDotState extends State<_PresetDot> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color fg = danger ? const Color(0xFFD93B3B) : AppTheme.textPrimary;
+    return RawTap(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      highlightRadius: BorderRadius.circular(10),
+      pressedHighlight: const Color(0x12111827),
+      child: Container(
+        height: 40,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.centerLeft,
+        child: Row(
+          children: <Widget>[
+            Icon(icon, size: 16, color: fg),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: fg,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );
