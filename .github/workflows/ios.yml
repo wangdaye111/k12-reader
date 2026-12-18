@@ -6,15 +6,11 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
-    # 同时排两个 macOS 机型队列（Apple 芯片 / Intel），哪个先分到机器哪个来编
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        runner: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+  build-and-publish:
+    # 固定 Intel macOS 队列（之前实测只有它能很快排上；Apple 芯片队列经常一直排队），
+    # 编译 + 打包 + 分片上传到 echosync.top 在同一个 job 里连续完成。
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,30 +45,15 @@ jobs:
           zip -qry "$GITHUB_WORKSPACE/k12_reader-unsigned.ipa" Payload
           ls -lh "$GITHUB_WORKSPACE/k12_reader-unsigned.ipa"
 
-      - name: Upload IPA
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: k12_reader-unsigned-ipa-${{ matrix.runner }}
+          name: k12_reader-unsigned-ipa
           path: k12_reader-unsigned.ipa
           retention-days: 14
           compression-level: 0
 
-  publish:
-    # 编译完成后自动把 IPA 分片上传到 EchoSync 公网域名（echosync.top），并更新 update.json
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout (for pubspec version)
-        uses: actions/checkout@v4
-
-      - name: Download built IPA
-        uses: actions/download-artifact@v4
-        with:
-          pattern: k12_reader-unsigned-ipa-*
-          path: dist
-
-      - name: Pick IPA and publish to echosync.top
+      - name: Publish to echosync.top
         env:
           K12_UPLOAD_TOKEN: ${{ secrets.K12_UPLOAD_TOKEN }}
         run: |
@@ -84,17 +65,9 @@ jobs:
           if not token:
               sys.exit("missing secret K12_UPLOAD_TOKEN")
 
-          # 选包：优先 Intel 队列产物，没有就用任意一个
-          cand = "dist/k12_reader-unsigned-ipa-macos-15-intel/k12_reader-unsigned.ipa"
-          if not os.path.isfile(cand):
-              found = []
-              for root, _, files in os.walk("dist"):
-                  if "k12_reader-unsigned.ipa" in files:
-                      found.append(os.path.join(root, "k12_reader-unsigned.ipa"))
-              if not found:
-                  sys.exit("no IPA artifact found")
-              cand = found[0]
-          ipa = cand
+          ipa = "k12_reader-unsigned.ipa"
+          if not os.path.isfile(ipa):
+              sys.exit("IPA not found: " + ipa)
           print("IPA:", ipa, os.path.getsize(ipa), "bytes")
 
           pub = open("pubspec.yaml", encoding="utf-8").read()
