@@ -929,6 +929,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ? () => _currentLayer?.undo()
                     : null,
               ),
+              // 一键清屏：不用展开面板也能点到，清之前会弹一次确认。
+              _IconAction(
+                tooltip: '清空本页批注',
+                icon: Icons.layers_clear_outlined,
+                compact: true,
+                onTap: (layer?.isEmpty ?? true) ? null : _confirmClear,
+              ),
               _IconAction(
                 tooltip: '展开全部工具',
                 icon: Icons.keyboard_arrow_down,
