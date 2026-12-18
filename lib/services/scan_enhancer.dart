@@ -31,23 +31,41 @@ class ScanEnhancer {
     }
   }
 
-  static Uint8List? _process(Uint8List source) {
-    final img.Image? decoded = img.decodeImage(source);
-    if (decoded == null) {
+  /// 彩色超清模式：透视拉正 + 去阴影提白 + 轻微锐化，保留原色，返回 JPEG。
+  static Uint8List? runColor(Uint8List source) {
+    lastNote = '';
+    try {
+      return _processColor(source);
+    } catch (e) {
+      lastNote = 'exception: $e';
       return null;
     }
+  }
 
-    // 统一缩到工作尺寸，省时间也够清楚。
-    final int longSide = math.max(decoded.width, decoded.height);
-    img.Image base = decoded;
-    if (longSide > _outLongSide) {
-      final double s = _outLongSide / longSide;
-      base = img.copyResize(
-        decoded,
-        width: math.max(1, (decoded.width * s).round()),
-        height: math.max(1, (decoded.height * s).round()),
-        interpolation: img.Interpolation.average,
-      );
+  /// 解码并把照片自带的 EXIF 旋转摆正，再统一缩到工作尺寸。
+  static img.Image? _decodeUpright(Uint8List source, int longSide) {
+    final img.Image? raw = img.decodeImage(source);
+    if (raw == null) {
+      return null;
+    }
+    final img.Image decoded = img.bakeOrientation(raw);
+    final int maxSide = math.max(decoded.width, decoded.height);
+    if (maxSide <= longSide) {
+      return decoded;
+    }
+    final double s = longSide / maxSide;
+    return img.copyResize(
+      decoded,
+      width: math.max(1, (decoded.width * s).round()),
+      height: math.max(1, (decoded.height * s).round()),
+      interpolation: img.Interpolation.average,
+    );
+  }
+
+  static Uint8List? _process(Uint8List source) {
+    final img.Image? base = _decodeUpright(source, _outLongSide);
+    if (base == null) {
+      return null;
     }
 
     final int w = base.width;
@@ -103,6 +121,46 @@ class ScanEnhancer {
       order: img.ChannelOrder.rgb,
     );
     return Uint8List.fromList(img.encodePng(out, level: 6));
+  }
+
+  static Uint8List? _processColor(Uint8List source) {
+    final img.Image? base = _decodeUpright(source, _outLongSide);
+    if (base == null) {
+      return null;
+    }
+    final int w = base.width;
+    final int h = base.height;
+    final Uint8List rgb = base.getBytes(order: img.ChannelOrder.rgb);
+    final Uint8List gray = _grayOf(rgb, w, h);
+    final _Quad? quad = _findPaperQuad(gray, w, h);
+
+    late int dw;
+    late int dh;
+    Uint8List warped;
+    if (quad == null) {
+      dw = w;
+      dh = h;
+      warped = rgb;
+    } else {
+      dw = quad.outWidth.clamp(64, _outLongSide * 2);
+      dh = quad.outHeight.clamp(64, _outLongSide * 2);
+      warped = _warpPerspectiveRgb(rgb, w, h, quad, dw, dh);
+      final (Uint8List cropped, int cw, int ch) = _cropInsetRgb(warped, dw, dh);
+      warped = cropped;
+      dw = cw;
+      dh = ch;
+    }
+
+    final Uint8List flat = _flattenColor(warped, dw, dh);
+    _sharpenColor(flat, dw, dh);
+    final img.Image out = img.Image.fromBytes(
+      width: dw,
+      height: dh,
+      bytes: flat.buffer,
+      numChannels: 3,
+      order: img.ChannelOrder.rgb,
+    );
+    return Uint8List.fromList(img.encodeJpg(out, quality: 90));
   }
 
   // ---------------------------------------------------------------------------
@@ -515,6 +573,168 @@ class ScanEnhancer {
       }
     }
     return out;
+  }
+
+  /// 彩色版透视变换（三个通道一起拉正）。
+  static Uint8List _warpPerspectiveRgb(
+    Uint8List rgb,
+    int w,
+    int h,
+    _Quad quad,
+    int dw,
+    int dh,
+  ) {
+    final List<double> srcXY = <double>[];
+    for (final _Pt p in quad.points) {
+      srcXY
+        ..add(p.x)
+        ..add(p.y);
+    }
+    final List<double> dstXY = <double>[
+      0, 0,
+      (dw - 1).toDouble(), 0,
+      (dw - 1).toDouble(), (dh - 1).toDouble(),
+      0, (dh - 1).toDouble(),
+    ];
+    final List<double>? hm = _homography(dstXY, srcXY);
+    final Uint8List out = Uint8List(dw * dh * 3);
+    if (hm == null) {
+      for (int i = 0; i < dw * dh * 3 && i < rgb.length; i++) {
+        out[i] = rgb[i];
+      }
+      return out;
+    }
+    final double h11 = hm[0], h12 = hm[1], h13 = hm[2];
+    final double h21 = hm[3], h22 = hm[4], h23 = hm[5];
+    final double h31 = hm[6], h32 = hm[7];
+    for (int y = 0; y < dh; y++) {
+      final double yy = y.toDouble();
+      for (int x = 0; x < dw; x++) {
+        final double xx = x.toDouble();
+        final double den = h31 * xx + h32 * yy + 1.0;
+        if (den.abs() < 1e-9) {
+          continue;
+        }
+        final double sx = (h11 * xx + h12 * yy + h13) / den;
+        final double sy = (h21 * xx + h22 * yy + h23) / den;
+        final int o = (y * dw + x) * 3;
+        for (int c = 0; c < 3; c++) {
+          out[o + c] = _bilinearChannel(rgb, w, h, sx, sy, c);
+        }
+      }
+    }
+    return out;
+  }
+
+  static int _bilinearChannel(
+    Uint8List rgb,
+    int w,
+    int h,
+    double x,
+    double y,
+    int c,
+  ) {
+    if (x < 0 || y < 0 || x > w - 1 || y > h - 1) {
+      return 255;
+    }
+    final int x0 = x.floor();
+    final int y0 = y.floor();
+    final int x1 = math.min(x0 + 1, w - 1);
+    final int y1 = math.min(y0 + 1, h - 1);
+    final double fx = x - x0;
+    final double fy = y - y0;
+    final double v00 = rgb[(y0 * w + x0) * 3 + c].toDouble();
+    final double v10 = rgb[(y0 * w + x1) * 3 + c].toDouble();
+    final double v01 = rgb[(y1 * w + x0) * 3 + c].toDouble();
+    final double v11 = rgb[(y1 * w + x1) * 3 + c].toDouble();
+    final double top = v00 + (v10 - v00) * fx;
+    final double bot = v01 + (v11 - v01) * fx;
+    return (top + (bot - top) * fy).round().clamp(0, 255);
+  }
+
+  static (Uint8List, int, int) _cropInsetRgb(Uint8List rgb, int w, int h) {
+    final int ix = math.max(2, (w * 0.013).round());
+    final int iy = math.max(2, (h * 0.013).round());
+    final int nw = w - ix * 2;
+    final int nh = h - iy * 2;
+    if (nw < 32 || nh < 32) {
+      return (rgb, w, h);
+    }
+    final Uint8List out = Uint8List(nw * nh * 3);
+    for (int y = 0; y < nh; y++) {
+      final int src = ((y + iy) * w + ix) * 3;
+      out.setRange(y * nw * 3, (y + 1) * nw * 3, rgb, src);
+    }
+    return (out, nw, nh);
+  }
+
+  /// 分通道用大窗口局部均值当背景，把光照拉平、纸面提白，同时保留文字原色。
+  static Uint8List _flattenColor(Uint8List rgb, int w, int h) {
+    final Uint8List out = Uint8List.fromList(rgb);
+    final int win = _oddOf(math.max(21, (math.min(w, h) / 8).round()));
+    final int r = win ~/ 2;
+    final Float64List integral = Float64List((w + 1) * (h + 1));
+    final Uint8List ch = Uint8List(w * h);
+    for (int c = 0; c < 3; c++) {
+      for (int i = 0; i < w * h; i++) {
+        ch[i] = rgb[i * 3 + c];
+      }
+      _buildIntegral(ch, w, h, integral);
+      for (int y = 0; y < h; y++) {
+        final int y0 = math.max(0, y - r);
+        final int y1 = math.min(h - 1, y + r);
+        for (int x = 0; x < w; x++) {
+          final int x0 = math.max(0, x - r);
+          final int x1 = math.min(w - 1, x + r);
+          final double m = _windowMean(integral, w, x0, y0, x1, y1);
+          final int o = (y * w + x) * 3 + c;
+          final double nv = rgb[o] * 238.0 / math.max(m, 12.0);
+          out[o] = nv.round().clamp(0, 255);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 用 3x3 亮度均值做一点锐化，字边缘更清楚，也不容易出白边。
+  static void _sharpenColor(Uint8List rgb, int w, int h) {
+    final Uint8List lum = Uint8List(w * h);
+    for (int i = 0; i < w * h; i++) {
+      final int o = i * 3;
+      lum[i] = ((rgb[o] * 77 + rgb[o + 1] * 151 + rgb[o + 2] * 28) >> 8)
+          .clamp(0, 255);
+    }
+    final Float64List integral = Float64List((w + 1) * (h + 1));
+    _buildIntegral(lum, w, h, integral);
+    for (int y = 0; y < h; y++) {
+      final int y0 = math.max(0, y - 1);
+      final int y1 = math.min(h - 1, y + 1);
+      for (int x = 0; x < w; x++) {
+        final int x0 = math.max(0, x - 1);
+        final int x1 = math.min(w - 1, x + 1);
+        final double m = _windowMean(integral, w, x0, y0, x1, y1);
+        final double d = (lum[y * w + x] - m) * 0.7;
+        final int o = (y * w + x) * 3;
+        rgb[o] = (rgb[o] + d).round().clamp(0, 255);
+        rgb[o + 1] = (rgb[o + 1] + d).round().clamp(0, 255);
+        rgb[o + 2] = (rgb[o + 2] + d).round().clamp(0, 255);
+      }
+    }
+  }
+
+  static void _buildIntegral(Uint8List g, int w, int h, Float64List s) {
+    for (int x = 0; x <= w; x++) {
+      s[x] = 0;
+    }
+    for (int y = 0; y < h; y++) {
+      double rowSum = 0;
+      final int row = (y + 1) * (w + 1);
+      final int prev = y * (w + 1);
+      for (int x = 0; x < w; x++) {
+        rowSum += g[y * w + x];
+        s[row + x + 1] = s[prev + x + 1] + rowSum;
+      }
+    }
   }
 
   static Uint8List _dropSpecks(Uint8List bw, int w, int h) {

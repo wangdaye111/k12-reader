@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/book.dart';
 import '../../services/annotation_store.dart';
@@ -23,9 +22,6 @@ const List<Color> _palette = <Color>[
   Color(0xFFF5B301),
   Color(0xFF8E4EC6),
 ];
-
-/// 单页 / 双页的偏好键，记住上次的选择。
-const String _spreadKey = 'reader.spread';
 
 /// 阅读器：PDF 渲染 + 手写批注 + 上课模式。
 ///
@@ -72,8 +68,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   late final bool _defaultFingerDrawing;
   late bool _allowFingerDrawing;
 
-  /// 课本默认摊开成左右两页，像捧着书讲；照片材料仍然一页一张。
-  bool _spread = true;
+  /// 课本固定摊开成左右两页，像捧着书讲；照片材料仍然一页一张。
+  final bool _spread = true;
   bool _chromeVisible = true;
 
   /// 底部悬浮细条是否展开成完整工具面板。
@@ -85,7 +81,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
   /// 底部缩略图胶片条（像幻灯片的浏览视图），翻到某页不用一页页点。
   bool _stripOpen = false;
   final ScrollController _stripScroll = ScrollController();
-  int _savedCount = 0;
 
   final Map<int, GlobalKey<AnnotationLayerState>> _layerKeys =
       <int, GlobalKey<AnnotationLayerState>>{};
@@ -96,6 +91,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   /// 这轮手势最多同时几根手指，用来区分轻扫和捏合。
   int _pointers = 1;
+
+  /// 当前按在屏幕上的指针（指针 id → 设备类型），用来区分手指和 Apple Pencil。
+  final Map<int, PointerDeviceKind> _downKinds = <int, PointerDeviceKind>{};
+
+  /// 这轮手势是否纯手指：笔模式下只有纯手指横滑才算翻页，
+  /// Apple Pencil 写字、手掌压屏都不算。
+  bool _swipeByFinger = false;
+
+  /// 按在屏幕上的指针是否全是手指（touch），不含触控笔 / 鼠标 / 触控板。
+  bool _onlyFingers() =>
+      _downKinds.isNotEmpty &&
+      _downKinds.values.every(
+        (PointerDeviceKind kind) => kind == PointerDeviceKind.touch,
+      );
 
   /// 用于进出阅读器时开关「全局墨迹层」，避免和 PDF 批注层抢笔。
   AppShellController? _shell;
@@ -115,7 +124,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.linux;
     _allowFingerDrawing = _defaultFingerDrawing;
-    _restoreSpread();
     _open();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
@@ -256,33 +264,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _step(int delta) => _goTo(_page + delta);
 
-  void _toggleSpread() {
-    setState(() {
-      _spread = !_spread;
-      // 双页时让左页落在奇数页上，才是书里「1-2、3-4」那种成对翻。
-      if (_spread && _page.isEven && _pageCount > 1) {
-        _page = (_page - 1).clamp(1, _pageCount);
-      }
-      _transform.value = Matrix4.identity();
-    });
-    SharedPreferences.getInstance().then(
-      (SharedPreferences prefs) => prefs.setBool(_spreadKey, _spread),
-    );
-  }
-
-  /// 记住上次选的是单页还是双页，下次打开沿用。
-  Future<void> _restoreSpread() async {
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool? saved = prefs.getBool(_spreadKey);
-      if (saved != null && mounted) {
-        setState(() => _spread = saved);
-      }
-    } catch (_) {
-      // 读不到偏好就用默认值，不影响看书。
-    }
-  }
-
   void _setChrome(bool visible) {
     setState(() {
       _chromeVisible = visible;
@@ -384,8 +365,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     Expanded(
                       child: Listener(
                         behavior: HitTestBehavior.translucent,
-                        // 一落笔就把展开的面板/顶栏收回去，只留课本。
-                        onPointerDown: (_) => _closePopovers(),
+                        // 记下按在屏幕上的指针类型，用来区分手指翻页和笔书写。
+                        onPointerDown: (PointerDownEvent e) {
+                          _downKinds[e.pointer] = e.kind;
+                          // 一落笔就把展开的面板/顶栏收回去，只留课本。
+                          _closePopovers();
+                        },
+                        onPointerUp: (PointerUpEvent e) =>
+                            _downKinds.remove(e.pointer),
+                        onPointerCancel: (PointerCancelEvent e) =>
+                            _downKinds.remove(e.pointer),
                         child: _buildBody(),
                       ),
                     ),
@@ -481,10 +470,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
               onInteractionStart: (ScaleStartDetails d) {
                 _swipeDx = 0;
                 _pointers = 1;
+                _swipeByFinger = _onlyFingers();
               },
               onInteractionUpdate: (ScaleUpdateDetails d) {
-                _pointers = d.pointerCount;
-                _swipeDx += d.focalPointDelta.dx;
+                // 取整轮手势里最多的指头数，捏合后抬起一根也不会被当成单指轻扫。
+                _pointers = math.max(_pointers, d.pointerCount);
+                _swipeByFinger = _onlyFingers();
+                // 手模式照旧；笔模式只累计纯手指的横向位移，笔尖划过去不算。
+                if (_tool == ReaderTool.hand || _swipeByFinger) {
+                  _swipeDx += d.focalPointDelta.dx;
+                }
               },
               onInteractionEnd: _handleInteractionEnd,
               child: SizedBox(
@@ -573,8 +568,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final double s = _transform.value.getMaxScaleOnAxis();
     final double dx = _swipeDx;
     final int pointers = _pointers;
+    final bool byFinger = _swipeByFinger;
     _swipeDx = 0;
     _pointers = 1;
+    _swipeByFinger = false;
 
     // 有缩放：折算成布局缩放，页面重新渲染保持清晰。
     if ((s - 1.0).abs() >= 0.08) {
@@ -585,10 +582,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (_zoom > 1.05) {
       return;
     }
-    // 单指横滑：手模式下超过宽度 12% 就翻页。
+    // 单指横滑超过宽度 12% 就翻页：手模式照旧；笔模式下用 Apple Pencil 写字时
+    // 手指照样能横滑翻页（只认纯手指，笔迹和手掌压屏不会误翻）。
     final double w = _bodySize.width;
     if (pointers <= 1 &&
-        _tool == ReaderTool.hand &&
+        (_tool == ReaderTool.hand || byFinger) &&
         w > 0 &&
         dx.abs() > w * 0.12) {
       if (dx < 0) {
@@ -655,30 +653,33 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            if (widget.book.isImage)
-              _buildPhoto(page)
-            else
-              PdfPageView(
-                document: _doc!,
-                pageNumber: page,
-                maximumDpi: 300,
-                backgroundColor: Colors.white,
+            // 书页单独一层，写字刷新笔迹时不牵动 PDF / 照片重画。
+            RepaintBoundary(
+              child: widget.book.isImage
+                  ? _buildPhoto(page)
+                  : PdfPageView(
+                      document: _doc!,
+                      pageNumber: page,
+                      maximumDpi: 300,
+                      backgroundColor: Colors.white,
+                    ),
+            ),
+            RepaintBoundary(
+              child: AnnotationLayer(
+                key: _keyFor(page),
+                bookId: widget.book.id,
+                page: page,
+                store: widget.store,
+                tool: _tool,
+                color: _color,
+                strokeWidth: _widthValue / 1000,
+                allowFingerDrawing: _allowFingerDrawing,
+                onChanged: () {
+                  if (mounted) {
+                    setState(() {});
+                  }
+                },
               ),
-            AnnotationLayer(
-              key: _keyFor(page),
-              bookId: widget.book.id,
-              page: page,
-              store: widget.store,
-              tool: _tool,
-              color: _color,
-              strokeWidth: _widthValue / 1000,
-              allowFingerDrawing: _allowFingerDrawing,
-              onSaved: () => setState(() => _savedCount++),
-              onChanged: () {
-                if (mounted) {
-                  setState(() {});
-                }
-              },
             ),
           ],
         ),
@@ -871,7 +872,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  /// 点「⋯」后从左上角垂下的一排功能键：返回书库、单双页、缩略图、全屏。
+  /// 点「⋯」后从左上角垂下的一排功能键：返回书库、全屏。
   Widget _buildMenuPanel() {
     return _glass(
       radius: 24,
@@ -885,18 +886,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
               tooltip: '返回书库',
               icon: Icons.arrow_back,
               onTap: () => Navigator.of(context).pop(),
-            ),
-            _IconAction(
-              tooltip: widget.book.isImage
-                  ? '照片不支持双页'
-                  : (_spread ? '单页' : '双页并排'),
-              icon: _spread ? Icons.crop_portrait : Icons.auto_stories_outlined,
-              onTap: widget.book.isImage ? null : _toggleSpread,
-            ),
-            _IconAction(
-              tooltip: _stripOpen ? '收起页面缩略图' : '页面缩略图（右侧）',
-              icon: Icons.view_sidebar_outlined,
-              onTap: _toggleStrip,
             ),
             _IconAction(
               tooltip: '全屏（工具栏收起来，投屏时用）',
@@ -1548,11 +1537,18 @@ class _ToolButton extends StatelessWidget {
             child: SizedBox(
               width: side,
               height: side,
-              child: Icon(
-                tool.icon,
-                size: compact ? 18 : 20,
-                color: selected ? Colors.white : AppTheme.textPrimary,
-              ),
+              child: tool == ReaderTool.eraser
+                  ? Center(
+                      child: EraserIcon(
+                        size: compact ? 19 : 21,
+                        color: selected ? Colors.white : AppTheme.textPrimary,
+                      ),
+                    )
+                  : Icon(
+                      tool.icon,
+                      size: compact ? 18 : 20,
+                      color: selected ? Colors.white : AppTheme.textPrimary,
+                    ),
             ),
           ),
         ),

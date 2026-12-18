@@ -6,6 +6,74 @@ import 'package:material_ui/material_ui.dart';
 import '../../models/annotation.dart';
 import '../../services/annotation_store.dart';
 
+/// 橡皮图标：Material 图标库没有橡皮擦，手画一个斜放的橡皮，
+/// 一半实心（橡皮头）、一半描边（袖套），底下带一条擦过的横线。
+class EraserIcon extends StatelessWidget {
+  const EraserIcon({super.key, required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _EraserIconPainter(color)),
+    );
+  }
+}
+
+class _EraserIconPainter extends CustomPainter {
+  _EraserIconPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double s = size.width / 24.0;
+    canvas.save();
+    canvas.scale(s);
+    canvas.translate(11.2, 10.4);
+    canvas.rotate(-math.pi / 4);
+
+    final RRect body = RRect.fromRectAndRadius(
+      const Rect.fromLTRB(-8.4, -4.4, 8.4, 4.4),
+      const Radius.circular(2.3),
+    );
+
+    // 右半截实心（橡皮头）。
+    canvas.save();
+    canvas.clipRect(const Rect.fromLTRB(0.2, -4.4, 8.4, 4.4));
+    canvas.drawRRect(body, Paint()..color = color);
+    canvas.restore();
+
+    // 整圈描边 + 中间分界线。
+    final Paint stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+    canvas.drawRRect(body, stroke);
+    canvas.drawLine(const Offset(0.2, -4.2), const Offset(0.2, 4.2), stroke);
+    canvas.restore();
+
+    // 底下擦过的横线。
+    canvas.drawLine(
+      Offset(4.0 * s, 20.4 * s),
+      Offset(20.2 * s, 20.4 * s),
+      Paint()
+        ..strokeWidth = 1.8 * s
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _EraserIconPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 /// 阅读器工具。
 enum ReaderTool {
   hand,
@@ -167,11 +235,18 @@ class _AnnotationLayerState extends AnnotationLayerState {
 
   StrokePoint? _shapeStart;
   StrokePoint? _shapeEnd;
+  StrokeShape _shapeKind = StrokeShape.freehand;
 
   List<Offset>? _lasso;
   final Set<int> _selected = <int>{};
   Offset? _moveAnchor;
   List<Stroke>? _moveBase;
+  Offset? _eraserPos;
+
+  /// 已落笔的笔迹层 / 正在写的那一笔层，各自独立刷新，
+  /// 写字时不再重建整棵组件树，也不重画已有笔迹。
+  final ValueNotifier<int> _staticTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> _activeTick = ValueNotifier<int>(0);
 
   List<(int, Stroke)>? _erasing;
   int? _activePointer;
@@ -183,10 +258,43 @@ class _AnnotationLayerState extends AnnotationLayerState {
   }
 
   @override
+  void dispose() {
+    _staticTick.dispose();
+    _activeTick.dispose();
+    super.dispose();
+  }
+
+  void _markStatic() {
+    _staticTick.value++;
+  }
+
+  void _markActive() {
+    _activeTick.value++;
+  }
+
+  int _lastUiFlags = -1;
+
+  /// 只有工具栏关心的状态真变了才通知阅读器重建；普通落笔不再整页 setState。
+  void _notifyChanged() {
+    final int flags =
+        (canUndo ? 1 : 0) |
+        (canRedo ? 2 : 0) |
+        (hasSelection ? 4 : 0) |
+        (isEmpty ? 8 : 0);
+    if (flags == _lastUiFlags) {
+      return;
+    }
+    _lastUiFlags = flags;
+    widget.onChanged?.call();
+  }
+
+  @override
   void didUpdateWidget(covariant AnnotationLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.tool != widget.tool && _selected.isNotEmpty) {
-      setState(_selected.clear);
+      _selected.clear();
+      _markStatic();
+      _notifyChanged();
     }
   }
 
@@ -198,12 +306,11 @@ class _AnnotationLayerState extends AnnotationLayerState {
     if (!mounted) {
       return;
     }
-    setState(() {
-      _strokes
-        ..clear()
-        ..addAll(data.strokes);
-    });
-    widget.onChanged?.call();
+    _strokes
+      ..clear()
+      ..addAll(data.strokes);
+    _markStatic();
+    _notifyChanged();
   }
 
   @override
@@ -337,8 +444,9 @@ class _AnnotationLayerState extends AnnotationLayerState {
   Size? _lastSize;
 
   void _commit() {
-    setState(() {});
-    widget.onChanged?.call();
+    _markStatic();
+    _markActive();
+    _notifyChanged();
     _persist();
   }
 
@@ -391,8 +499,10 @@ class _AnnotationLayerState extends AnnotationLayerState {
     switch (widget.tool) {
       case ReaderTool.eraser:
         _erasing = <(int, Stroke)>[];
+        _eraserPos = event.localPosition;
         _eraseAt(event.localPosition, size);
-        setState(() {});
+        _markStatic();
+        _markActive();
         return;
       case ReaderTool.lasso:
         if (_hitsSelection(point)) {
@@ -402,7 +512,8 @@ class _AnnotationLayerState extends AnnotationLayerState {
           _selected.clear();
           _lasso = <Offset>[Offset(point.x, point.y)];
         }
-        setState(() {});
+        _markStatic();
+        _markActive();
         return;
       case ReaderTool.pen:
       case ReaderTool.highlighter:
@@ -414,7 +525,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
             ? widget.strokeWidth * 4
             : widget.strokeWidth;
         _current = <StrokePoint>[point];
-        setState(() {});
+        _markActive();
         return;
       case ReaderTool.line:
       case ReaderTool.arrow:
@@ -422,9 +533,10 @@ class _AnnotationLayerState extends AnnotationLayerState {
       case ReaderTool.circle:
         _currentColor = widget.color.toARGB32();
         _currentWidth = widget.strokeWidth;
+        _shapeKind = widget.tool.shapeKind;
         _shapeStart = point;
         _shapeEnd = point;
-        setState(() {});
+        _markActive();
         return;
       case ReaderTool.hand:
         return;
@@ -437,8 +549,10 @@ class _AnnotationLayerState extends AnnotationLayerState {
     }
     _lastSize = size;
     if (_erasing != null) {
+      _eraserPos = event.localPosition;
       _eraseAt(event.localPosition, size);
-      setState(() {});
+      _markStatic();
+      _markActive();
       return;
     }
     final StrokePoint point = _pointOf(event, size);
@@ -455,23 +569,26 @@ class _AnnotationLayerState extends AnnotationLayerState {
           _strokes[index] = base[index].shift(dx, dy);
         }
       }
-      setState(() {});
+      _markStatic();
       return;
     }
 
     final List<Offset>? lasso = _lasso;
     if (lasso != null) {
-      setState(() => lasso.add(Offset(point.x, point.y)));
+      lasso.add(Offset(point.x, point.y));
+      _markActive();
       return;
     }
 
     if (_shapeStart != null) {
-      setState(() => _shapeEnd = point);
+      _shapeEnd = point;
+      _markActive();
       return;
     }
 
     if (_current != null) {
-      setState(() => _current!.add(point));
+      _current!.add(point);
+      _markActive();
     }
   }
 
@@ -480,6 +597,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
       return;
     }
     _activePointer = null;
+    _eraserPos = null;
 
     final List<(int, Stroke)>? erased = _erasing;
     if (erased != null) {
@@ -489,7 +607,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
         _redoStack.clear();
         _commit();
       } else {
-        setState(() {});
+        _markActive();
       }
       return;
     }
@@ -518,13 +636,14 @@ class _AnnotationLayerState extends AnnotationLayerState {
           return;
         }
       }
-      setState(() {});
+      _markStatic();
       return;
     }
 
     final List<Offset>? lasso = _lasso;
     if (lasso != null) {
       _lasso = null;
+      _markActive();
       _selectInLasso(lasso);
       return;
     }
@@ -538,12 +657,12 @@ class _AnnotationLayerState extends AnnotationLayerState {
       final double dx = end.x - start.x;
       final double dy = end.y - start.y;
       if (math.sqrt(dx * dx + dy * dy) < 0.008) {
-        setState(() {});
+        _markActive();
         return;
       }
       final Stroke stroke = Stroke(
         kind: PenKind.pen,
-        shape: widget.tool.shapeKind,
+        shape: _shapeKind,
         color: _currentColor,
         width: _currentWidth,
         points: <StrokePoint>[start, end],
@@ -559,10 +678,11 @@ class _AnnotationLayerState extends AnnotationLayerState {
     final List<StrokePoint>? points = _current;
     _current = null;
     if (points == null) {
+      _markActive();
       return;
     }
     if (points.length < 2) {
-      setState(() {});
+      _markActive();
       return;
     }
     final Stroke stroke = Stroke(
@@ -631,12 +751,11 @@ class _AnnotationLayerState extends AnnotationLayerState {
         }
       }
     }
-    setState(() {
-      _selected
-        ..clear()
-        ..addAll(hits);
-    });
-    widget.onChanged?.call();
+    _selected
+      ..clear()
+      ..addAll(hits);
+    _markStatic();
+    _notifyChanged();
   }
 
   /// 射线法判断点是否在多边形内。
@@ -669,20 +788,31 @@ class _AnnotationLayerState extends AnnotationLayerState {
             onPointerMove: (PointerMoveEvent e) => _onMove(e, size),
             onPointerUp: (PointerUpEvent e) => _onUp(e, size),
             onPointerCancel: (PointerCancelEvent e) => _onUp(e, size),
-            child: CustomPaint(
-              painter: _AnnotationPainter(
-                strokes: _strokes,
-                current: _current,
-                currentKind: _currentKind,
-                currentColor: _currentColor,
-                currentWidth: _currentWidth,
-                shapeStart: _shapeStart,
-                shapeEnd: _shapeEnd,
-                shapeKind: widget.tool.shapeKind,
-                lasso: _lasso,
-                selected: _selected,
-              ),
-              child: const SizedBox.expand(),
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                // 已落笔的笔迹单独一层：写完一笔才重画一次。
+                RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _StrokesPainter(
+                      this,
+                      repaint: _staticTick,
+                    ),
+                    isComplex: true,
+                    willChange: false,
+                  ),
+                ),
+                // 正在写的这一笔单独一层：每来一个笔尖采样只重画这一笔。
+                RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _ActivePainter(
+                      this,
+                      repaint: _activeTick,
+                    ),
+                    willChange: true,
+                  ),
+                ),
+              ],
             ),
           );
         },
@@ -691,36 +821,18 @@ class _AnnotationLayerState extends AnnotationLayerState {
   }
 }
 
-class _AnnotationPainter extends CustomPainter {
-  _AnnotationPainter({
-    required this.strokes,
-    required this.current,
-    required this.currentKind,
-    required this.currentColor,
-    required this.currentWidth,
-    required this.shapeStart,
-    required this.shapeEnd,
-    required this.shapeKind,
-    required this.lasso,
-    required this.selected,
-  });
+/// 已落笔的笔迹层：只在存下新笔迹、撤销/重做、选中变化时重画。
+class _StrokesPainter extends CustomPainter {
+  _StrokesPainter(this.state, {required Listenable repaint})
+    : super(repaint: repaint);
 
-  final List<Stroke> strokes;
-  final List<StrokePoint>? current;
-  final PenKind currentKind;
-  final int currentColor;
-  final double currentWidth;
-  final StrokePoint? shapeStart;
-  final StrokePoint? shapeEnd;
-  final StrokeShape shapeKind;
-  final List<Offset>? lasso;
-  final Set<int> selected;
+  final _AnnotationLayerState state;
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (var i = 0; i < strokes.length; i++) {
-      final Stroke stroke = strokes[i];
-      _drawStroke(
+    for (var i = 0; i < state._strokes.length; i++) {
+      final Stroke stroke = state._strokes[i];
+      _paintStroke(
         canvas,
         size,
         stroke.shape,
@@ -729,44 +841,27 @@ class _AnnotationPainter extends CustomPainter {
         stroke.width,
         stroke.points,
       );
-      if (selected.contains(i)) {
-        _drawSelectionBox(canvas, size, stroke);
+      if (state._selected.contains(i)) {
+        _paintSelectionBox(canvas, size, stroke);
       }
     }
+  }
 
-    final List<StrokePoint>? points = current;
-    if (points != null) {
-      _drawStroke(
-        canvas,
-        size,
-        StrokeShape.freehand,
-        currentKind,
-        currentColor,
-        currentWidth,
-        points,
-      );
-    }
+  @override
+  bool shouldRepaint(covariant _StrokesPainter oldDelegate) => false;
+}
 
-    final StrokePoint? start = shapeStart;
-    if (start != null) {
-      final StrokePoint end = shapeEnd ?? start;
-      _drawStroke(
-        canvas,
-        size,
-        shapeKind,
-        PenKind.pen,
-        currentColor,
-        currentWidth,
-        <StrokePoint>[start, end],
-      );
-    }
+/// 正在写的这一笔 / 图形预览 / 套索 / 橡皮圈：高频重画，只画当前这点东西。
+class _ActivePainter extends CustomPainter {
+  _ActivePainter(this.state, {required Listenable repaint})
+    : super(repaint: repaint);
 
-    final List<Offset>? path = lasso;
+  final _AnnotationLayerState state;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final List<Offset>? path = state._lasso;
     if (path != null && path.length >= 2) {
-      final Paint paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..color = const Color(0xFF2F6BFF).withValues(alpha: 0.85);
       final Path p = Path()
         ..moveTo(path.first.dx * size.width, path.first.dy * size.height);
       for (final Offset o in path.skip(1)) {
@@ -777,119 +872,231 @@ class _AnnotationPainter extends CustomPainter {
         p,
         Paint()..color = const Color(0xFF2F6BFF).withValues(alpha: 0.08),
       );
-      canvas.drawPath(p, paint);
-    }
-  }
-
-  void _drawSelectionBox(Canvas canvas, Size size, Stroke stroke) {
-    final (double minX, double minY, double maxX, double maxY) = stroke.bounds;
-    final Rect rect = Rect.fromLTRB(
-      minX * size.width - 4,
-      minY * size.height - 4,
-      maxX * size.width + 4,
-      maxY * size.height + 4,
-    );
-    final Paint paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..color = const Color(0xFF2F6BFF).withValues(alpha: 0.9);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-      paint,
-    );
-  }
-
-  void _drawStroke(
-    Canvas canvas,
-    Size size,
-    StrokeShape shape,
-    PenKind kind,
-    int color,
-    double width,
-    List<StrokePoint> points,
-  ) {
-    if (points.isEmpty) {
-      return;
-    }
-    final Paint paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..isAntiAlias = true;
-
-    if (kind == PenKind.highlighter) {
-      paint
-        ..color = Color(color).withValues(alpha: 0.38)
-        ..blendMode = BlendMode.multiply;
-    } else {
-      paint.color = Color(color);
-    }
-
-    final double base = width * size.width;
-
-    if (shape.isShape) {
-      paint.strokeWidth = math.max(1.6, base);
-      if (points.length < 2) {
-        return;
-      }
-      final Offset a = Offset(
-        points.first.x * size.width,
-        points.first.y * size.height,
-      );
-      final Offset b = Offset(
-        points.last.x * size.width,
-        points.last.y * size.height,
-      );
-      switch (shape) {
-        case StrokeShape.line:
-          canvas.drawLine(a, b, paint);
-        case StrokeShape.arrow:
-          canvas.drawLine(a, b, paint);
-          _drawArrowHead(canvas, a, b, paint);
-        case StrokeShape.rect:
-          canvas.drawRect(Rect.fromPoints(a, b), paint);
-        case StrokeShape.circle:
-          canvas.drawOval(Rect.fromPoints(a, b), paint);
-        case StrokeShape.freehand:
-          break;
-      }
-      return;
-    }
-
-    if (points.length < 2) {
-      return;
-    }
-    for (var i = 0; i < points.length - 1; i++) {
-      final StrokePoint a = points[i];
-      final StrokePoint b = points[i + 1];
-      paint.strokeWidth = kind == PenKind.pen
-          ? base * (0.55 + 0.9 * ((a.pressure + b.pressure) / 2))
-          : base;
-      canvas.drawLine(
-        Offset(a.x * size.width, a.y * size.height),
-        Offset(b.x * size.width, b.y * size.height),
-        paint,
+      canvas.drawPath(
+        p,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = const Color(0xFF2F6BFF).withValues(alpha: 0.85),
       );
     }
-  }
 
-  void _drawArrowHead(Canvas canvas, Offset from, Offset to, Paint paint) {
-    final double angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
-    final double length = math.min(
-      22.0,
-      math.max(12.0, (to - from).distance * 0.22),
-    );
-    const double spread = 0.42;
-    final Offset a =
-        to -
-        Offset(math.cos(angle - spread), math.sin(angle - spread)) * length;
-    final Offset b =
-        to -
-        Offset(math.cos(angle + spread), math.sin(angle + spread)) * length;
-    canvas.drawLine(to, a, paint);
-    canvas.drawLine(to, b, paint);
+    final StrokePoint? start = state._shapeStart;
+    if (start != null) {
+      final StrokePoint end = state._shapeEnd ?? start;
+      _paintStroke(
+        canvas,
+        size,
+        state._shapeKind,
+        PenKind.pen,
+        state._currentColor,
+        state._currentWidth,
+        <StrokePoint>[start, end],
+      );
+    }
+
+    final List<StrokePoint>? points = state._current;
+    if (points != null) {
+      _paintStroke(
+        canvas,
+        size,
+        StrokeShape.freehand,
+        state._currentKind,
+        state._currentColor,
+        state._currentWidth,
+        points,
+      );
+    }
+
+    final Offset? eraser = state._eraserPos;
+    if (eraser != null) {
+      final double radius = math.max(14, size.width * 0.018);
+      canvas.drawCircle(
+        eraser,
+        radius,
+        Paint()..color = Colors.white.withValues(alpha: 0.35),
+      );
+      canvas.drawCircle(
+        eraser,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = const Color(0xFF2F6BFF).withValues(alpha: 0.9),
+      );
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _AnnotationPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ActivePainter oldDelegate) =>
+      oldDelegate.state != state;
+}
+
+void _paintSelectionBox(Canvas canvas, Size size, Stroke stroke) {
+  final (double minX, double minY, double maxX, double maxY) = stroke.bounds;
+  final Rect rect = Rect.fromLTRB(
+    minX * size.width - 4,
+    minY * size.height - 4,
+    maxX * size.width + 4,
+    maxY * size.height + 4,
+  );
+  final Paint paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.4
+    ..color = const Color(0xFF2F6BFF).withValues(alpha: 0.9);
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+    paint,
+  );
+}
+
+void _paintStroke(
+  Canvas canvas,
+  Size size,
+  StrokeShape shape,
+  PenKind kind,
+  int color,
+  double width,
+  List<StrokePoint> points,
+) {
+  if (points.isEmpty) {
+    return;
+  }
+  final Paint paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..isAntiAlias = true;
+
+  if (kind == PenKind.highlighter) {
+    paint
+      ..color = Color(color).withValues(alpha: 0.38)
+      ..blendMode = BlendMode.multiply;
+  } else {
+    paint.color = Color(color);
+  }
+
+  final double base = width * size.width;
+
+  if (shape.isShape) {
+    paint.strokeWidth = math.max(1.6, base);
+    if (points.length < 2) {
+      return;
+    }
+    final Offset a = Offset(
+      points.first.x * size.width,
+      points.first.y * size.height,
+    );
+    final Offset b = Offset(
+      points.last.x * size.width,
+      points.last.y * size.height,
+    );
+    switch (shape) {
+      case StrokeShape.line:
+        canvas.drawLine(a, b, paint);
+      case StrokeShape.arrow:
+        canvas.drawLine(a, b, paint);
+        _paintArrowHead(canvas, a, b, paint);
+      case StrokeShape.rect:
+        canvas.drawRect(Rect.fromPoints(a, b), paint);
+      case StrokeShape.circle:
+        canvas.drawOval(Rect.fromPoints(a, b), paint);
+      case StrokeShape.freehand:
+        break;
+    }
+    return;
+  }
+
+  Offset toPx(StrokePoint p) => Offset(p.x * size.width, p.y * size.height);
+
+  if (kind == PenKind.highlighter) {
+    final double w = math.max(1.6, base);
+    paint.strokeWidth = w;
+    if (points.length == 1) {
+      canvas.drawCircle(
+        toPx(points.first),
+        w / 2,
+        Paint()..color = paint.color,
+      );
+      return;
+    }
+    canvas.drawPath(_smoothPath(points, size), paint);
+    return;
+  }
+
+  // 钢笔：按压力逐段变宽，用中点二次贝塞尔把折线磨圆，笔尖始终画到最新点。
+  final List<Offset> p = <Offset>[
+    for (final StrokePoint pt in points) toPx(pt),
+  ];
+  double widthAt(StrokePoint pt) =>
+      math.max(0.8, base * (0.55 + 0.9 * pt.pressure.clamp(0.05, 1.0)));
+
+  if (p.length == 1) {
+    final double r = math.max(0.8, widthAt(points.first) / 2);
+    canvas.drawCircle(p.first, r, Paint()..color = paint.color);
+    return;
+  }
+  if (p.length == 2) {
+    paint.strokeWidth = widthAt(points[0]);
+    canvas.drawLine(p[0], p[1], paint);
+    return;
+  }
+
+  Offset prevMid = Offset(
+    (p[0].dx + p[1].dx) / 2,
+    (p[0].dy + p[1].dy) / 2,
+  );
+  paint.strokeWidth = widthAt(points[0]);
+  canvas.drawLine(p[0], prevMid, paint);
+  for (var i = 1; i < p.length - 1; i++) {
+    final Offset mid = Offset(
+      (p[i].dx + p[i + 1].dx) / 2,
+      (p[i].dy + p[i + 1].dy) / 2,
+    );
+    paint.strokeWidth = widthAt(points[i]);
+    final Path seg = Path()
+      ..moveTo(prevMid.dx, prevMid.dy)
+      ..quadraticBezierTo(p[i].dx, p[i].dy, mid.dx, mid.dy);
+    canvas.drawPath(seg, paint);
+    prevMid = mid;
+  }
+  paint.strokeWidth = widthAt(points.last);
+  canvas.drawLine(prevMid, p.last, paint);
+}
+
+Path _smoothPath(List<StrokePoint> points, Size size) {
+  Offset toPx(StrokePoint p) => Offset(p.x * size.width, p.y * size.height);
+  final Offset first = toPx(points.first);
+  final Path path = Path()..moveTo(first.dx, first.dy);
+  if (points.length == 2) {
+    final Offset b = toPx(points[1]);
+    path.lineTo(b.dx, b.dy);
+    return path;
+  }
+  for (var i = 1; i < points.length - 1; i++) {
+    final Offset c = toPx(points[i]);
+    final Offset next = toPx(points[i + 1]);
+    final Offset mid = Offset((c.dx + next.dx) / 2, (c.dy + next.dy) / 2);
+    path.quadraticBezierTo(c.dx, c.dy, mid.dx, mid.dy);
+  }
+  final Offset last = toPx(points.last);
+  path.lineTo(last.dx, last.dy);
+  return path;
+}
+
+void _paintArrowHead(Canvas canvas, Offset from, Offset to, Paint paint) {
+  final double angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
+  final double length = math.min(
+    22.0,
+    math.max(12.0, (to - from).distance * 0.22),
+  );
+  const double spread = 0.42;
+  final Offset a =
+      to -
+      Offset(math.cos(angle - spread), math.sin(angle - spread)) * length;
+  final Offset b =
+      to -
+      Offset(math.cos(angle + spread), math.sin(angle + spread)) * length;
+  canvas.drawLine(to, a, paint);
+  canvas.drawLine(to, b, paint);
 }

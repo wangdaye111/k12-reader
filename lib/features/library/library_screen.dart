@@ -260,7 +260,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<String> get _editions {
     final Set<String> set = _books
-        .where((Book b) => _stage == null || b.stage == _stage)
+        .where(
+          (Book b) =>
+              (_stage == null || b.stage == _stage) &&
+              (_subject == null || b.subject == _subject),
+        )
         .map((Book b) => b.edition)
         .toSet();
     final List<String> list = set.toList()..sort();
@@ -543,6 +547,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onTap: () => setState(() {
                       _stage = s;
                       _grade = null;
+                      _subject = null;
+                      _edition = null;
                     }),
                   ),
               ],
@@ -567,6 +573,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ],
             ),
             const SizedBox(height: 16),
+            _groupTitle('科目'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                _Chip(
+                  label: '全部',
+                  selected: _subject == null,
+                  onTap: () => setState(() {
+                    _subject = null;
+                    _edition = null;
+                  }),
+                ),
+                for (final String s in _subjects)
+                  _Chip(
+                    label: s,
+                    selected: _subject == s,
+                    onTap: () => setState(() {
+                      _subject = s;
+                      _edition = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
             _groupTitle('版本'),
             Wrap(
               spacing: 8,
@@ -582,25 +613,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     label: e,
                     selected: _edition == e,
                     onTap: () => setState(() => _edition = e),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _groupTitle('科目'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                _Chip(
-                  label: '全部',
-                  selected: _subject == null,
-                  onTap: () => setState(() => _subject = null),
-                ),
-                for (final String s in _subjects)
-                  _Chip(
-                    label: s,
-                    selected: _subject == s,
-                    onTap: () => setState(() => _subject = s),
                   ),
               ],
             ),
