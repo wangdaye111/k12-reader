@@ -218,9 +218,11 @@ class _ScratchPadState extends State<ScratchPad> {
                     for (final Color c in _palette)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
+                        child: _PadTap(
                           onTap: () => setState(() => _color = c),
+                          width: 24,
+                          height: 24,
+                          borderRadius: BorderRadius.circular(12),
                           child: Container(
                             width: 22,
                             height: 22,
@@ -356,6 +358,106 @@ class _RuledPaperPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+/// 草稿纸顶栏上所有按钮共用的「点按」外壳。
+///
+/// 不用 InkWell / GestureDetector：它们靠手势竞技场判定 tap，Apple Pencil
+/// （[PointerDeviceKind.stylus]）落笔时经常被判成「未移动的拖拽」而收不到点击。
+/// 这里直接旁听原始指针事件：按下记位置，抬起时位移小于 12 逻辑像素、
+/// 时长小于 900ms 就算一次点击。笔、手指、鼠标走的是同一条路径。
+class _PadTap extends StatefulWidget {
+  const _PadTap({
+    required this.child,
+    this.onTap,
+    this.background,
+    this.backgroundPressed,
+    this.borderRadius,
+    this.width,
+    this.height,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color? background;
+  final Color? backgroundPressed;
+  final BorderRadius? borderRadius;
+  final double? width;
+  final double? height;
+
+  @override
+  State<_PadTap> createState() => _PadTapState();
+}
+
+class _PadTapState extends State<_PadTap> {
+  static const double _slop = 12;
+  static const Duration _maxHold = Duration(milliseconds: 900);
+
+  int? _pointer;
+  Offset _downAt = Offset.zero;
+  DateTime _downTime = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _pressed = false;
+
+  bool get _enabled => widget.onTap != null;
+
+  void _handleDown(PointerDownEvent e) {
+    if (!_enabled || _pointer != null) {
+      return;
+    }
+    _pointer = e.pointer;
+    _downAt = e.localPosition;
+    _downTime = DateTime.now();
+    setState(() => _pressed = true);
+  }
+
+  void _handleUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) {
+      return;
+    }
+    final bool moved = (e.localPosition - _downAt).distance > _slop;
+    final bool tooSlow = DateTime.now().difference(_downTime) > _maxHold;
+    _reset();
+    if (!moved && !tooSlow) {
+      widget.onTap?.call();
+    }
+  }
+
+  void _reset() {
+    _pointer = null;
+    if (_pressed) {
+      setState(() => _pressed = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color? base = widget.background;
+    final Color? pressed = widget.backgroundPressed;
+    final Color? color = _pressed && _enabled
+        ? (pressed ?? base?.withValues(alpha: 0.72) ?? const Color(0x14111827))
+        : base;
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _handleDown,
+      onPointerUp: _handleUp,
+      onPointerCancel: (PointerCancelEvent e) {
+        if (e.pointer == _pointer) {
+          _reset();
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        width: widget.width,
+        height: widget.height,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: widget.borderRadius,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _PadToolButton extends StatelessWidget {
   const _PadToolButton({
     required this.tool,
@@ -371,23 +473,21 @@ class _PadToolButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 1),
-      child: Tooltip(
-        message: tool.label,
-        child: Material(
-          color: selected ? AppTheme.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onTap,
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: Icon(
-                tool.icon,
-                size: 18,
-                color: selected ? Colors.white : AppTheme.textPrimary,
-              ),
-            ),
+      child: _PadTap(
+        onTap: onTap,
+        width: 36,
+        height: 36,
+        borderRadius: BorderRadius.circular(10),
+        background: selected ? AppTheme.accent : Colors.transparent,
+        backgroundPressed: selected
+            ? AppTheme.accent.withValues(alpha: 0.78)
+            : const Color(0x14111827),
+        child: Tooltip(
+          message: tool.label,
+          child: Icon(
+            tool.icon,
+            size: 18,
+            color: selected ? Colors.white : AppTheme.textPrimary,
           ),
         ),
       ),
@@ -409,18 +509,17 @@ class _PadWidthButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double dot = 4 + width * 1.5;
-    return InkWell(
-      customBorder: const CircleBorder(),
-      onTap: onTap,
-      child: Container(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1),
+      child: _PadTap(
+        onTap: onTap,
         width: 28,
         height: 28,
-        margin: const EdgeInsets.symmetric(horizontal: 1),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: selected ? AppTheme.accent.withValues(alpha: 0.12) : null,
-        ),
+        borderRadius: BorderRadius.circular(14),
+        background: selected
+            ? AppTheme.accent.withValues(alpha: 0.12)
+            : Colors.transparent,
+        backgroundPressed: AppTheme.accent.withValues(alpha: 0.2),
         child: Container(
           width: dot,
           height: dot,
@@ -447,16 +546,18 @@ class _PadIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      onPressed: onTap,
-      icon: Icon(
-        icon,
-        size: 18,
-        color: onTap == null
-            ? AppTheme.textSecondary.withValues(alpha: 0.4)
-            : AppTheme.textPrimary,
+    final Color iconColor = onTap == null
+        ? AppTheme.textSecondary.withValues(alpha: 0.4)
+        : AppTheme.textPrimary;
+    return Tooltip(
+      message: tooltip,
+      child: _PadTap(
+        onTap: onTap,
+        width: 38,
+        height: 38,
+        borderRadius: BorderRadius.circular(10),
+        backgroundPressed: const Color(0x14111827),
+        child: Icon(icon, size: 18, color: iconColor),
       ),
     );
   }
