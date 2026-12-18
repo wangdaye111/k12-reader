@@ -1386,7 +1386,7 @@ class _DownloadDialogState extends State<_DownloadDialog> {
             ),
             const SizedBox(height: 6),
             const Text(
-              '检查一下网络，或者这本先跳过，用「添加教材」换个链接。',
+              '已经自动重试、换镜像了还是不行：检查一下网络，或者这本先跳过，用「添加教材」换个链接。',
               style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
             ),
           ],
