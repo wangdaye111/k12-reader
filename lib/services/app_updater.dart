@@ -40,6 +40,8 @@ class AppUpdater {
           .getUrl(Uri.parse(kUpdateManifestUrl))
           .timeout(const Duration(seconds: 15));
       req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+      // Cloudflare 会拦截默认 UA 的脚本请求（error 1010），必须带自己的 UA
+      req.headers.set(HttpHeaders.userAgentHeader, 'K12Reader/$kAppVersion (iOS)');
       final HttpClientResponse resp =
           await req.close().timeout(const Duration(seconds: 20));
       if (resp.statusCode != 200) {

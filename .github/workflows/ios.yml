@@ -102,6 +102,8 @@ jobs:
                       req = urllib.request.Request(url, data=data, method="POST")
                       req.add_header("X-K12-Token", token)
                       req.add_header("Content-Type", "application/octet-stream")
+                      # Cloudflare 会拦截默认的 Python-urllib UA（error 1010），必须带自定义 UA
+                      req.add_header("User-Agent", "k12-reader-ci/1.0")
                       with urllib.request.urlopen(req, timeout=timeout) as r:
                           body = r.read().decode("utf-8", "replace")
                       return json.loads(body)
