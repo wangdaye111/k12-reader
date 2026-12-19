@@ -5,11 +5,13 @@ import 'dart:ui' show Offset;
 import 'package:camera/camera.dart';
 
 import 'doc_quad_finder.dart';
+import 'vision_quad_detector.dart';
 
 /// 相机实时取景帧里找纸张四边。
 ///
-/// 先把取景帧按块平均缩到约 240 像素长边的灰度图（比隔点抽样更稳、边缘更准），
-/// 再交给 [DocQuadFinder] 做多阈值亮块 + 凸包/直线拟合找四角。
+/// iOS 优先走原生 Vision 文档分割（[VisionQuadDetector]）；不可用/超时时
+/// 退回纯 Dart 算法：按块平均缩到约 240 像素长边的灰度图（比隔点抽样更稳、
+/// 边缘更准），再交给 [DocQuadFinder] 做多阈值亮块 + 凸包/直线拟合找四角。
 /// 找不到就返回 null，宁可不出框也不乱框。
 class DocEdgeDetector {
   const DocEdgeDetector._();
@@ -17,8 +19,23 @@ class DocEdgeDetector {
   /// 检测用的长边像素数（足够看清边框，又不会拖慢实时预览）。
   static const int _targetSide = 240;
 
+  /// 实时检测：iOS 先用 Vision，原生异常时退回 Dart；其它平台直接走 Dart。
+  ///
   /// 返回 [左上, 右上, 右下, 左下]，坐标是 0~1 的画幅比例（左上角为原点）。
-  static List<Offset>? detect(CameraImage image) {
+  static Future<List<Offset>?> detect(CameraImage image) async {
+    if (VisionQuadDetector.isSupported) {
+      try {
+        // 原生正常执行但没框到文档时返回 null，此时不再用 Dart 硬猜一个框。
+        return await VisionQuadDetector.detectFrame(image);
+      } catch (_) {
+        // 原生通道不可用、格式不支持或超时：退回 Dart 检测。
+      }
+    }
+    return detectDart(image);
+  }
+
+  /// 纯 Dart 实时检测（Android 主路径，也是 iOS 原生失败时的兜底）。
+  static List<Offset>? detectDart(CameraImage image) {
     final int w = image.width;
     final int h = image.height;
     if (w < 32 || h < 32 || image.planes.isEmpty) {

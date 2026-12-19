@@ -1,3 +1,5 @@
+import 'dart:ui' show Offset;
+
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
@@ -5,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../models/book.dart';
 import 'material_storage.dart';
 import 'scan_enhancer.dart';
+import 'vision_quad_detector.dart';
 
 /// 照片材料：把相机拍的照片 / 相册里的图挂到一本「书」上，好让阅读器直接在图上写字。
 class MaterialLibrary {
@@ -44,6 +47,7 @@ class MaterialLibrary {
     List<bool>? blackWhite,
     List<List<double>?>? quads,
     List<double?>? frameAspects,
+    List<List<double>?>? visionQuads,
   }) async {
     if (files.isEmpty) {
       return <Book>[];
@@ -74,6 +78,21 @@ class MaterialLibrary {
                 src < frameAspects.length
             ? frameAspects[src]
             : null;
+        // iOS 先在成片原图上跑一次 Vision 检测（手动四角优先，Vision 作兜底）；
+        // 检测不到或非 iOS 就留 null，进后台 isolate 后再走 Dart 兜底。
+        List<double>? visionQuad = visionQuads != null &&
+                src < visionQuads.length
+            ? visionQuads[src]
+            : null;
+        if (visionQuad == null && VisionQuadDetector.isSupported) {
+          final List<Offset>? detected =
+              await VisionQuadDetector.detectFile(group[i].path);
+          if (detected != null && detected.length == 4) {
+            visionQuad = <double>[
+              for (final Offset pt in detected) ...<double>[pt.dx, pt.dy],
+            ];
+          }
+        }
         // 拍完直接用成扫描件：自动裁正、去阴影。
         // 黑白走二值化扫描件，超清走彩色去阴影提亮；识别不出纸张时按原图存。
         final Uint8List? scanned = await compute(_scanTask, <String, Object?>{
@@ -81,6 +100,7 @@ class MaterialLibrary {
           'bw': bw,
           'quad': manualQuad,
           'aspect': frameAspect,
+          'visionQuad': visionQuad,
         });
         if (scanned != null && scanned.isNotEmpty) {
           bytes = scanned;
@@ -162,15 +182,26 @@ class MaterialLibrary {
   }
 }
 
-/// 后台 isolate 入口：把照片增强成扫描件（可带相机页手动调过的四角）。
+/// 后台 isolate 入口：把照片增强成扫描件（可带相机页手动调过的四角或 Vision 四角）。
 Uint8List? _scanTask(Map<String, Object?> args) {
   final Uint8List bytes = args['bytes']! as Uint8List;
   final bool bw = args['bw']! as bool;
   final List<double>? quad = args['quad'] as List<double>?;
   final double? aspect = args['aspect'] as double?;
+  final List<double>? visionQuad = args['visionQuad'] as List<double>?;
   return bw
-      ? ScanEnhancer.run(bytes, manualQuad: quad, frameAspect: aspect)
-      : ScanEnhancer.runColor(bytes, manualQuad: quad, frameAspect: aspect);
+      ? ScanEnhancer.run(
+          bytes,
+          manualQuad: quad,
+          frameAspect: aspect,
+          visionQuad: visionQuad,
+        )
+      : ScanEnhancer.runColor(
+          bytes,
+          manualQuad: quad,
+          frameAspect: aspect,
+          visionQuad: visionQuad,
+        );
 }
 
 /// 默认标题：试卷 12-15 18:32

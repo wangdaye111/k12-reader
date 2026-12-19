@@ -26,14 +26,16 @@ class ScanEnhancer {
   ///
   /// [manualQuad]：相机页里手动拖过的四角（8 个数：x0,y0,...,x3,y3，归一化），
   /// [frameAspect]：取景框宽高比；两者都有且与照片比例一致时优先按它裁切。
+  /// [visionQuad]：iOS Vision 在成片原图上检测的四角（已是成片归一化坐标）。
   static Uint8List? run(
     Uint8List source, {
     List<double>? manualQuad,
     double? frameAspect,
+    List<double>? visionQuad,
   }) {
     lastNote = '';
     try {
-      return _process(source, manualQuad, frameAspect);
+      return _process(source, manualQuad, frameAspect, visionQuad);
     } catch (e) {
       lastNote = 'exception: $e';
       return null;
@@ -45,10 +47,11 @@ class ScanEnhancer {
     Uint8List source, {
     List<double>? manualQuad,
     double? frameAspect,
+    List<double>? visionQuad,
   }) {
     lastNote = '';
     try {
-      return _processColor(source, manualQuad, frameAspect);
+      return _processColor(source, manualQuad, frameAspect, visionQuad);
     } catch (e) {
       lastNote = 'exception: $e';
       return null;
@@ -79,6 +82,7 @@ class ScanEnhancer {
     Uint8List source,
     List<double>? manualQuad,
     double? frameAspect,
+    List<double>? visionQuad,
   ) {
     final img.Image? base = _decodeUpright(source, _outLongSide);
     if (base == null) {
@@ -92,7 +96,7 @@ class ScanEnhancer {
 
     // ---- 1. 找纸张四角 ----
     final _Quad? quad =
-        _resolveQuad(gray, w, h, manualQuad, frameAspect);
+        _resolveQuad(gray, w, h, manualQuad, frameAspect, visionQuad);
 
     // ---- 2. 透视拉正 ----
     late int dw;
@@ -145,6 +149,7 @@ class ScanEnhancer {
     Uint8List source,
     List<double>? manualQuad,
     double? frameAspect,
+    List<double>? visionQuad,
   ) {
     final img.Image? base = _decodeUpright(source, _outLongSide);
     if (base == null) {
@@ -155,7 +160,7 @@ class ScanEnhancer {
     final Uint8List rgb = base.getBytes(order: img.ChannelOrder.rgb);
     final Uint8List gray = _grayOf(rgb, w, h);
     final _Quad? quad =
-        _resolveQuad(gray, w, h, manualQuad, frameAspect);
+        _resolveQuad(gray, w, h, manualQuad, frameAspect, visionQuad);
 
     late int dw;
     late int dh;
@@ -212,12 +217,18 @@ class ScanEnhancer {
     int h,
     List<double>? manualQuad,
     double? frameAspect,
+    List<double>? visionQuad,
   ) {
     final _Quad? manual =
         _quadFromManual(manualQuad, frameAspect, w, h);
     if (manual != null) {
       lastNote = 'quad-manual';
       return manual;
+    }
+    final _Quad? vision = _quadFromNormalized(visionQuad, w, h);
+    if (vision != null) {
+      lastNote = 'quad-vision';
+      return vision;
     }
     return _findPaperQuad(gray, w, h);
   }
@@ -237,6 +248,14 @@ class ScanEnhancer {
     }
     final double imgAspect = w / h;
     if ((imgAspect / frameAspect - 1).abs() > 0.04) {
+      return null;
+    }
+    return _quadFromNormalized(norm, w, h);
+  }
+
+  /// 归一化四角（8 个数，TL→TR→BR→BL）换算到当前工作图并校验几何合法性。
+  static _Quad? _quadFromNormalized(List<double>? norm, int w, int h) {
+    if (norm == null || norm.length != 8) {
       return null;
     }
     final List<_Pt> pts = <_Pt>[

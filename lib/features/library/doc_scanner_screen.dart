@@ -74,6 +74,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   List<Offset>? _quad;
   int? _dragCorner;
   bool _quadEdited = false;
+  bool _analyzePending = false;
   double _frameAspect = 0.75;
   DateTime? _manualLockUntil;
   List<Offset>? _stableQuad;
@@ -165,7 +166,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   // ---------------------------------------------------------------------------
 
   void _onCameraFrame(CameraImage image) {
-    if (!mounted || _capturing) {
+    if (!mounted || _capturing || _analyzePending) {
       return;
     }
     final DateTime now = DateTime.now();
@@ -173,12 +174,32 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         now.difference(_lastAnalyze!).inMilliseconds < 90) {
       return;
     }
-    _lastAnalyze = now;
-    if (_manualLockUntil != null && now.isBefore(_manualLockUntil!)) {
+    final DateTime? lock = _manualLockUntil;
+    if (lock != null && now.isBefore(lock)) {
       return;
     }
-    final List<Offset>? raw = DocEdgeDetector.detect(image);
-    _applyDetection(raw, now);
+    _lastAnalyze = now;
+    _analyzePending = true;
+    unawaited(_analyzeFrame(image));
+  }
+
+  Future<void> _analyzeFrame(CameraImage image) async {
+    List<Offset>? raw;
+    try {
+      raw = await DocEdgeDetector.detect(image);
+    } catch (_) {
+      raw = null;
+    }
+    _analyzePending = false;
+    if (!mounted || _capturing) {
+      return;
+    }
+    final DateTime done = DateTime.now();
+    final DateTime? lock = _manualLockUntil;
+    if (lock != null && done.isBefore(lock)) {
+      return;
+    }
+    _applyDetection(raw, done);
   }
 
   void _applyDetection(List<Offset>? raw, DateTime now) {
