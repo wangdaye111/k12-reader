@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import 'doc_quad_finder.dart';
+
 /// 把随手拍的试卷照片处理成「扫描件」：
 /// 找纸张四角 → 透视拉正 → 去阴影 → 二值化成黑白。
 ///
@@ -14,17 +16,24 @@ class ScanEnhancer {
   /// 输出长边上限。再大对投屏没意义，只会更慢。
   static const int _outLongSide = 2000;
 
-  /// 找纸张轮廓时用的长边上限（越小越快，760 足够认出一张纸）。
-  static const int _detectLongSide = 760;
+  /// 找纸张轮廓时用的长边上限（越小越快，560 足够认出一张纸）。
+  static const int _detectLongSide = 560;
 
   /// 最近一次处理的诊断信息（导入失败时给用户一句人话提示用）。
   static String lastNote = '';
 
   /// 处理一张图，成功返回黑白 PNG 字节，失败返回 null。
-  static Uint8List? run(Uint8List source) {
+  ///
+  /// [manualQuad]：相机页里手动拖过的四角（8 个数：x0,y0,...,x3,y3，归一化），
+  /// [frameAspect]：取景框宽高比；两者都有且与照片比例一致时优先按它裁切。
+  static Uint8List? run(
+    Uint8List source, {
+    List<double>? manualQuad,
+    double? frameAspect,
+  }) {
     lastNote = '';
     try {
-      return _process(source);
+      return _process(source, manualQuad, frameAspect);
     } catch (e) {
       lastNote = 'exception: $e';
       return null;
@@ -32,10 +41,14 @@ class ScanEnhancer {
   }
 
   /// 彩色超清模式：透视拉正 + 去阴影提白 + 轻微锐化，保留原色，返回 JPEG。
-  static Uint8List? runColor(Uint8List source) {
+  static Uint8List? runColor(
+    Uint8List source, {
+    List<double>? manualQuad,
+    double? frameAspect,
+  }) {
     lastNote = '';
     try {
-      return _processColor(source);
+      return _processColor(source, manualQuad, frameAspect);
     } catch (e) {
       lastNote = 'exception: $e';
       return null;
@@ -62,7 +75,11 @@ class ScanEnhancer {
     );
   }
 
-  static Uint8List? _process(Uint8List source) {
+  static Uint8List? _process(
+    Uint8List source,
+    List<double>? manualQuad,
+    double? frameAspect,
+  ) {
     final img.Image? base = _decodeUpright(source, _outLongSide);
     if (base == null) {
       return null;
@@ -74,7 +91,8 @@ class ScanEnhancer {
     final Uint8List gray = _grayOf(rgb, w, h);
 
     // ---- 1. 找纸张四角 ----
-    final _Quad? quad = _findPaperQuad(gray, w, h);
+    final _Quad? quad =
+        _resolveQuad(gray, w, h, manualQuad, frameAspect);
 
     // ---- 2. 透视拉正 ----
     late int dw;
@@ -123,7 +141,11 @@ class ScanEnhancer {
     return Uint8List.fromList(img.encodePng(out, level: 6));
   }
 
-  static Uint8List? _processColor(Uint8List source) {
+  static Uint8List? _processColor(
+    Uint8List source,
+    List<double>? manualQuad,
+    double? frameAspect,
+  ) {
     final img.Image? base = _decodeUpright(source, _outLongSide);
     if (base == null) {
       return null;
@@ -132,7 +154,8 @@ class ScanEnhancer {
     final int h = base.height;
     final Uint8List rgb = base.getBytes(order: img.ChannelOrder.rgb);
     final Uint8List gray = _grayOf(rgb, w, h);
-    final _Quad? quad = _findPaperQuad(gray, w, h);
+    final _Quad? quad =
+        _resolveQuad(gray, w, h, manualQuad, frameAspect);
 
     late int dw;
     late int dh;
@@ -178,45 +201,77 @@ class ScanEnhancer {
     return g;
   }
 
-  /// Otsu 阈值，返回 0-255。
-  static int _otsu(Uint8List gray) {
-    final Int32List hist = Int32List(256);
-    for (int i = 0; i < gray.length; i++) {
-      hist[gray[i]]++;
-    }
-    final int total = gray.length;
-    double sum = 0;
-    for (int i = 0; i < 256; i++) {
-      sum += i * hist[i];
-    }
-    double sumB = 0;
-    int wB = 0;
-    double best = -1;
-    int threshold = 128;
-    for (int t = 0; t < 256; t++) {
-      wB += hist[t];
-      if (wB == 0) {
-        continue;
-      }
-      final int wF = total - wB;
-      if (wF == 0) {
-        break;
-      }
-      sumB += t * hist[t];
-      final double mB = sumB / wB;
-      final double mF = (sum - sumB) / wF;
-      final double between = wB.toDouble() * wF * (mB - mF) * (mB - mF);
-      if (between > best) {
-        best = between;
-        threshold = t;
-      }
-    }
-    return threshold;
-  }
-
+  
   // ---------------------------------------------------------------------------
   // 纸张轮廓
   // ---------------------------------------------------------------------------
+
+  static _Quad? _resolveQuad(
+    Uint8List gray,
+    int w,
+    int h,
+    List<double>? manualQuad,
+    double? frameAspect,
+  ) {
+    final _Quad? manual =
+        _quadFromManual(manualQuad, frameAspect, w, h);
+    if (manual != null) {
+      lastNote = 'quad-manual';
+      return manual;
+    }
+    return _findPaperQuad(gray, w, h);
+  }
+
+  /// 用户在相机取景页手动拖过的四角：照片比例和取景框一致时直接采用。
+  static _Quad? _quadFromManual(
+    List<double>? norm,
+    double? frameAspect,
+    int w,
+    int h,
+  ) {
+    if (norm == null ||
+        norm.length != 8 ||
+        frameAspect == null ||
+        frameAspect <= 0) {
+      return null;
+    }
+    final double imgAspect = w / h;
+    if ((imgAspect / frameAspect - 1).abs() > 0.04) {
+      return null;
+    }
+    final List<_Pt> pts = <_Pt>[
+      for (int i = 0; i < 4; i++)
+        _Pt(
+          norm[i * 2].clamp(0.0, 1.0) * (w - 1),
+          norm[i * 2 + 1].clamp(0.0, 1.0) * (h - 1),
+        ),
+    ];
+    final double area = _polyArea(pts);
+    if (area < w * h * 0.05 || area > w * h * 0.97) {
+      return null;
+    }
+    if (!_isConvex(pts)) {
+      return null;
+    }
+    final double topLen = _dist(pts[0], pts[1]);
+    final double bottomLen = _dist(pts[3], pts[2]);
+    final double leftLen = _dist(pts[0], pts[3]);
+    final double rightLen = _dist(pts[1], pts[2]);
+    final double minSide = math.min(w, h) * 0.15;
+    if (topLen < minSide ||
+        bottomLen < minSide ||
+        leftLen < minSide ||
+        rightLen < minSide) {
+      return null;
+    }
+    final double ow = math.max(topLen, bottomLen);
+    final double oh = math.max(leftLen, rightLen);
+    return _Quad(
+      pts,
+      ow.round().clamp(64, _outLongSide * 2),
+      oh.round().clamp(64, _outLongSide * 2),
+    );
+  }
 
   static _Quad? _findPaperQuad(Uint8List gray, int w, int h) {
     if (w < 40 || h < 40) {
@@ -229,75 +284,18 @@ class ScanEnhancer {
     final int sh = math.max(32, (h * (s < 1 ? s : 1)).round());
     final Uint8List small = _resampleGray(gray, w, h, sw, sh);
 
-    // 先用 Otsu 分出「亮区」，纸一般是最亮的一大块。
-    final int t = _otsu(small);
-    final int thr = math.max(t, 90);
-    final Uint8List mask = Uint8List(sw * sh);
-    int bright = 0;
-    for (int i = 0; i < sw * sh; i++) {
-      if (small[i] >= thr) {
-        mask[i] = 1;
-        bright++;
-      }
-    }
-    // 几乎整张都是亮的：相机已经框满纸了，不用矫正。
-    if (bright > sw * sh * 0.94) {
-      lastNote = 'bright=${(bright / (sw * sh) * 100).toStringAsFixed(1)}% full-frame';
+    final DocQuad? found = DocQuadFinder.find(small, sw, sh);
+    if (found == null) {
+      lastNote = 'quad-not-found';
       return null;
     }
-    if (bright < sw * sh * 0.10) {
-      lastNote = 'bright=${(bright / (sw * sh) * 100).toStringAsFixed(1)}% too-dark';
+    if (found.fullFrame) {
+      lastNote = 'full-frame';
       return null;
     }
-
-    final _Blob? blob = _largestBlob(mask, sw, sh, wantValue: 1);
-    if (blob == null || blob.area < sw * sh * 0.12) {
-      lastNote = 'blob=${blob?.area} small thr=${(sw * sh * 0.12).round()}';
-      return null;
-    }
-
-    // 极值法取四角
-    int tlI = -1, trI = -1, brI = -1, blI = -1;
-    // sum=x+y 的极小/极大给出左上、右下；dif=x-y 的极大/极小给出右上、左下
-    double tlV = double.infinity, trV = -double.infinity;
-    double brV = -double.infinity, blV = double.infinity;
-    for (int y = 0; y < sh; y++) {
-      for (int x = 0; x < sw; x++) {
-        if (blob.labels[y * sw + x] != blob.label) {
-          continue;
-        }
-        final double sum = (x + y).toDouble();
-        final double dif = (x - y).toDouble();
-        if (sum < tlV) {
-          tlV = sum;
-          tlI = y * sw + x;
-        }
-        if (dif > trV) {
-          trV = dif;
-          trI = y * sw + x;
-        }
-        if (sum > brV) {
-          brV = sum;
-          brI = y * sw + x;
-        }
-        if (dif < blV) {
-          blV = dif;
-          blI = y * sw + x;
-        }
-      }
-    }
-    if (tlI < 0 || trI < 0 || brI < 0 || blI < 0) {
-      lastNote = 'corners-missing';
-      return null;
-    }
-    double px(int idx) => (idx % sw) / (sw / w);
-    double py(int idx) => (idx ~/ sw) / (sh / h);
-
     final List<_Pt> pts = <_Pt>[
-      _Pt(px(tlI), py(tlI)),
-      _Pt(px(trI), py(trI)),
-      _Pt(px(brI), py(brI)),
-      _Pt(px(blI), py(blI)),
+      for (final DocPoint p in found.points)
+        _Pt(p.x * (w - 1), p.y * (h - 1)),
     ];
     // 四个点必须围成一块像样的四边形
     final double area = _polyArea(pts);
@@ -314,11 +312,13 @@ class ScanEnhancer {
     final double leftLen = _dist(pts[0], pts[3]);
     final double rightLen = _dist(pts[1], pts[2]);
     final double minSide = math.min(w, h) * 0.25;
-    if (topLen < minSide || bottomLen < minSide || leftLen < minSide || rightLen < minSide) {
+    if (topLen < minSide ||
+        bottomLen < minSide ||
+        leftLen < minSide ||
+        rightLen < minSide) {
       lastNote = 'side-short ${topLen.round()}/${bottomLen.round()}/${leftLen.round()}/${rightLen.round()} < ${minSide.round()}';
       return null;
     }
-    // 太接近整幅画面（差几像素）也没必要矫正
     if (area > w * h * 0.97) {
       lastNote = 'quad-nearly-full';
       return null;

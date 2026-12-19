@@ -33,6 +33,10 @@ class _ImportSheetState extends State<_ImportSheet> {
   final List<XFile> _files = <XFile>[];
   // 与 _files 一一对应：true = 黑白扫描件，false = 彩色超清。
   final List<bool> _blackWhite = <bool>[];
+  // 相机页里手动拖过的四角（扁平 8 个数 x0,y0,...），没有为 null。
+  final List<List<double>?> _quads = <List<double>?>[];
+  // 取景框宽高比，配合 _quads 判断能否直接套到成片上。
+  final List<double?> _frameAspects = <double?>[];
   final TextEditingController _title = TextEditingController(
     text: defaultMaterialTitle(),
   );
@@ -60,6 +64,12 @@ class _ImportSheetState extends State<_ImportSheet> {
         _blackWhite
           ..clear()
           ..addAll(List<bool>.filled(files.length, true));
+        _quads
+          ..clear()
+          ..addAll(List<List<double>?>.filled(files.length, null));
+        _frameAspects
+          ..clear()
+          ..addAll(List<double?>.filled(files.length, null));
         _error = null;
       });
     } catch (e) {
@@ -86,6 +96,16 @@ class _ImportSheetState extends State<_ImportSheet> {
         setState(() {
           _files.addAll(pages.map((ScannedPhoto p) => p.file));
           _blackWhite.addAll(pages.map((ScannedPhoto p) => p.blackWhite));
+          _quads.addAll(pages.map((ScannedPhoto p) {
+            final List<Offset>? q = p.quad;
+            if (q == null || q.length != 4) {
+              return null;
+            }
+            return <double>[
+              for (final Offset pt in q) ...<double>[pt.dx, pt.dy],
+            ];
+          }));
+          _frameAspects.addAll(pages.map((ScannedPhoto p) => p.frameAspect));
           _error = null;
         });
         return;
@@ -97,6 +117,8 @@ class _ImportSheetState extends State<_ImportSheet> {
       setState(() {
         _files.add(file);
         _blackWhite.add(true);
+        _quads.add(null);
+        _frameAspects.add(null);
         _error = null;
       });
     } catch (e) {
@@ -119,6 +141,8 @@ class _ImportSheetState extends State<_ImportSheet> {
             : _title.text.trim(),
         merge: _merge || _files.length == 1,
         blackWhite: _blackWhite,
+        quads: _quads,
+        frameAspects: _frameAspects,
       );
       if (!mounted) {
         return;
@@ -338,6 +362,8 @@ class _ImportSheetState extends State<_ImportSheet> {
               onPressed: () => setState(() {
                 _files.clear();
                 _blackWhite.clear();
+                _quads.clear();
+                _frameAspects.clear();
                 _error = null;
               }),
               child: const Text('重选'),

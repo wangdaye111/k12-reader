@@ -10,10 +10,21 @@ import '../../services/doc_edge_detector.dart';
 
 /// 拍好的一页：临时文件 + 成片风格（true = 黑白扫描件，false = 彩色超清）。
 class ScannedPhoto {
-  const ScannedPhoto({required this.file, required this.blackWhite});
+  const ScannedPhoto({
+    required this.file,
+    required this.blackWhite,
+    this.quad,
+    this.frameAspect,
+  });
 
   final XFile file;
   final bool blackWhite;
+
+  /// 取景时用户手动拖过的四角（归一化坐标），没用过就是 null。
+  final List<Offset>? quad;
+
+  /// 取景框宽高比（宽/高），用来判断手动四角能不能直接套到成片上。
+  final double? frameAspect;
 }
 
 /// 打开全屏「超清文档」相机页。返回拍好的多页；直接退出返回 null。
@@ -34,10 +45,17 @@ class DocScannerScreen extends StatefulWidget {
 }
 
 class _Shot {
-  _Shot({required this.file, required this.blackWhite});
+  _Shot({
+    required this.file,
+    required this.blackWhite,
+    this.quad,
+    this.frameAspect,
+  });
 
   final XFile file;
   final bool blackWhite;
+  final List<Offset>? quad;
+  final double? frameAspect;
   Uint8List? thumb;
 }
 
@@ -55,6 +73,8 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
 
   List<Offset>? _quad;
   int? _dragCorner;
+  bool _quadEdited = false;
+  double _frameAspect = 0.75;
   DateTime? _manualLockUntil;
   List<Offset>? _stableQuad;
   DateTime? _stableSince;
@@ -170,6 +190,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
           _quad = null;
           _stableQuad = null;
           _stableSince = null;
+          _quadEdited = false;
         });
       }
       return;
@@ -203,7 +224,10 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         ];
       }
     }
-    setState(() => _quad = next);
+    setState(() {
+      _quad = next;
+      _quadEdited = false;
+    });
 
     if (_autoCapture &&
         !_capturing &&
@@ -256,7 +280,10 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     _manualLockUntil = DateTime.now().add(const Duration(seconds: 4));
     _stableSince = null;
     _stableQuad = null;
-    setState(() => _quad = next);
+    setState(() {
+      _quad = next;
+      _quadEdited = true;
+    });
   }
 
   void _onPanEnd() {
@@ -279,12 +306,19 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
       _capturing = true;
       _error = null;
     });
+    final List<Offset>? manualQuad = _quadEdited ? _quad : null;
+    final double frameAspect = _frameAspect;
     try {
       final XFile file = await ctrl.takePicture();
       if (!mounted) {
         return;
       }
-      final _Shot shot = _Shot(file: file, blackWhite: _blackWhite);
+      final _Shot shot = _Shot(
+        file: file,
+        blackWhite: _blackWhite,
+        quad: manualQuad,
+        frameAspect: frameAspect,
+      );
       setState(() {
         _shots.add(shot);
         _capturing = false;
@@ -292,6 +326,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         _lastCapture = DateTime.now();
         _stableQuad = null;
         _stableSince = null;
+        _quadEdited = false;
       });
       unawaited(
         file.readAsBytes().then((Uint8List bytes) {
@@ -337,7 +372,12 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     }
     final List<ScannedPhoto> result = <ScannedPhoto>[
       for (final _Shot s in _shots)
-        ScannedPhoto(file: s.file, blackWhite: s.blackWhite),
+        ScannedPhoto(
+          file: s.file,
+          blackWhite: s.blackWhite,
+          quad: s.quad,
+          frameAspect: s.frameAspect,
+        ),
     ];
     Navigator.of(context).pop(result);
   }
@@ -516,6 +556,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final double aspect =
         landscape ? ctrl.value.aspectRatio : 1 / ctrl.value.aspectRatio;
+    _frameAspect = aspect;
     return Center(
       child: AspectRatio(
         aspectRatio: aspect,

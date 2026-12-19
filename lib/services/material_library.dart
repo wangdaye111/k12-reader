@@ -42,6 +42,8 @@ class MaterialLibrary {
     required String title,
     required bool merge,
     List<bool>? blackWhite,
+    List<List<double>?>? quads,
+    List<double?>? frameAspects,
   }) async {
     if (files.isEmpty) {
       return <Book>[];
@@ -65,12 +67,21 @@ class MaterialLibrary {
         final bool bw = blackWhite == null ||
             src >= blackWhite.length ||
             blackWhite[src];
+        // 相机取景页里手动拖过的四角（没有就是 null，由成片时自动检测）。
+        final List<double>? manualQuad =
+            quads != null && src < quads.length ? quads[src] : null;
+        final double? frameAspect = frameAspects != null &&
+                src < frameAspects.length
+            ? frameAspects[src]
+            : null;
         // 拍完直接用成扫描件：自动裁正、去阴影。
         // 黑白走二值化扫描件，超清走彩色去阴影提亮；识别不出纸张时按原图存。
-        final Uint8List? scanned = await compute(
-          bw ? ScanEnhancer.run : ScanEnhancer.runColor,
-          bytes,
-        );
+        final Uint8List? scanned = await compute(_scanTask, <String, Object?>{
+          'bytes': bytes,
+          'bw': bw,
+          'quad': manualQuad,
+          'aspect': frameAspect,
+        });
         if (scanned != null && scanned.isNotEmpty) {
           bytes = scanned;
           ext = bw ? 'png' : 'jpg';
@@ -149,6 +160,17 @@ class MaterialLibrary {
     }
     return 'jpg';
   }
+}
+
+/// 后台 isolate 入口：把照片增强成扫描件（可带相机页手动调过的四角）。
+Uint8List? _scanTask(Map<String, Object?> args) {
+  final Uint8List bytes = args['bytes']! as Uint8List;
+  final bool bw = args['bw']! as bool;
+  final List<double>? quad = args['quad'] as List<double>?;
+  final double? aspect = args['aspect'] as double?;
+  return bw
+      ? ScanEnhancer.run(bytes, manualQuad: quad, frameAspect: aspect)
+      : ScanEnhancer.runColor(bytes, manualQuad: quad, frameAspect: aspect);
 }
 
 /// 默认标题：试卷 12-15 18:32
