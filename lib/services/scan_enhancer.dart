@@ -13,8 +13,8 @@ import 'doc_quad_finder.dart';
 class ScanEnhancer {
   const ScanEnhancer._();
 
-  /// 输出长边上限。再大对投屏没意义，只会更慢。
-  static const int _outLongSide = 2000;
+  /// 输出长边上限。拍成片已经用满相机最高分辨率，这里留足细节给试卷小字。
+  static const int _outLongSide = 2400;
 
   /// 找纸张轮廓时用的长边上限（越小越快，560 足够认出一张纸）。
   static const int _detectLongSide = 560;
@@ -120,11 +120,12 @@ class ScanEnhancer {
     // ---- 3. 去阴影 ----
     final Uint8List flat = _removeShadow(warped, dw, dh);
 
-    // ---- 4. 二值化 ----
-    final Uint8List bw = _binarize(flat, dw, dh);
+    // 4. 轻微平滑压一下噪点，避免纸纹/摩尔纹被阈值放大成黑点
+    final Uint8List smooth = _smoothGray(flat, dw, dh);
 
-    // ---- 5. 清掉孤立的黑点 ----
-    final Uint8List clean = _dropSpecks(bw, dw, dh);
+    // 5. 高对比度灰度（黑字白底，但保留笔画边缘的过渡）：
+    // 不再硬二值化把灰阶全压成纯黑/纯白，避免字变粗、起毛刺和满屏黑点
+    final Uint8List clean = _contrastGray(smooth, dw, dh);
 
     // ---- 6. 编码 ----
     final Uint8List rgbOut = Uint8List(dw * dh * 3);
@@ -188,7 +189,7 @@ class ScanEnhancer {
       numChannels: 3,
       order: img.ChannelOrder.rgb,
     );
-    return Uint8List.fromList(img.encodeJpg(out, quality: 90));
+    return Uint8List.fromList(img.encodeJpg(out, quality: 100));
   }
 
   // ---------------------------------------------------------------------------
@@ -566,29 +567,47 @@ class ScanEnhancer {
         final int x1 = math.min(w - 1, x + r);
         final double mean = _windowMean(integral, w, x0, y0, x1, y1);
         final double v = g[y * w + x].toDouble();
-        final double nv = (v / math.max(mean, 8.0)) * 236.0;
+        final double nv = (v / math.max(mean, 8.0)) * 244.0;
         out[y * w + x] = nv.round().clamp(0, 255);
       }
     }
     return out;
   }
 
-  /// 局部自适应阈值二值化：阈值 = 局部均值 - C。
-  /// 文档类图片这样最稳，细笔画不会被吃掉。
-  static Uint8List _binarize(Uint8List g, int w, int h) {
-    final int win = _oddOf(math.max(15, (math.min(w, h) / 38).round()));
-    final Float64List i1 = _integral(g, w, h);
+  /// 3x3 均值轻微降噪：比原图柔一点，但足够压住纸纹小噪点，不糊掉字。
+  static Uint8List _smoothGray(Uint8List g, int w, int h) {
+    final Float64List integral = _integral(g, w, h);
     final Uint8List out = Uint8List(w * h);
-    final int r = win ~/ 2;
     for (int y = 0; y < h; y++) {
-      final int y0 = math.max(0, y - r);
-      final int y1 = math.min(h - 1, y + r);
+      final int y0 = math.max(0, y - 1);
+      final int y1 = math.min(h - 1, y + 1);
       for (int x = 0; x < w; x++) {
-        final int x0 = math.max(0, x - r);
-        final int x1 = math.min(w - 1, x + r);
-        final double m = _windowMean(i1, w, x0, y0, x1, y1);
-        final double t = m - 10.0;
-        out[y * w + x] = g[y * w + x] > t ? 255 : 0;
+        final int x0 = math.max(0, x - 1);
+        final int x1 = math.min(w - 1, x + 1);
+        final double m = _windowMean(integral, w, x0, y0, x1, y1);
+        // 中心和均值的中间值：只削尖峰，字边缘不会被明显抹平
+        out[y * w + x] = ((g[y * w + x] + m) * 0.5).round().clamp(0, 255);
+      }
+    }
+    return out;
+  }
+
+  /// 高对比度灰度：白底拉到纯白、深墨拉到纯黑，中间保留平滑过渡。
+  /// 之前用局部均值硬二值化（阈值只比局部均值低 10），纸面一点灰影就会被判黑，
+  /// 字边也全是锯齿；改成按亮度区间拉伸后画面干净，也不丢细笔画。
+  static Uint8List _contrastGray(Uint8List g, int w, int h) {
+    const double black = 118.0;
+    const double white = 212.0;
+    const double span = white - black;
+    final Uint8List out = Uint8List(w * h);
+    for (int i = 0; i < w * h; i++) {
+      final double v = g[i].toDouble();
+      if (v >= white) {
+        out[i] = 255;
+      } else if (v <= black) {
+        out[i] = 0;
+      } else {
+        out[i] = ((v - black) / span * 255.0).round().clamp(0, 255);
       }
     }
     return out;
@@ -715,8 +734,11 @@ class ScanEnhancer {
     return out;
   }
 
-  /// 用 3x3 亮度均值做一点锐化，字边缘更清楚，也不容易出白边。
+  /// 5x5 均值做反锐化掩模（Unsharp Mask），让试卷小字边缘更清楚；
+  /// 只放大本来就有差异的边缘，纯白/纯黑区域不动，也不容易出白边。
   static void _sharpenColor(Uint8List rgb, int w, int h) {
+    final int win = 5;
+    final int r = win ~/ 2;
     final Uint8List lum = Uint8List(w * h);
     for (int i = 0; i < w * h; i++) {
       final int o = i * 3;
@@ -726,13 +748,17 @@ class ScanEnhancer {
     final Float64List integral = Float64List((w + 1) * (h + 1));
     _buildIntegral(lum, w, h, integral);
     for (int y = 0; y < h; y++) {
-      final int y0 = math.max(0, y - 1);
-      final int y1 = math.min(h - 1, y + 1);
+      final int y0 = math.max(0, y - r);
+      final int y1 = math.min(h - 1, y + r);
       for (int x = 0; x < w; x++) {
-        final int x0 = math.max(0, x - 1);
-        final int x1 = math.min(w - 1, x + 1);
+        final int x0 = math.max(0, x - r);
+        final int x1 = math.min(w - 1, x + r);
         final double m = _windowMean(integral, w, x0, y0, x1, y1);
-        final double d = (lum[y * w + x] - m) * 0.7;
+        final double diff = lum[y * w + x] - m;
+        if (diff.abs() < 2) {
+          continue;
+        }
+        final double d = (diff * 1.05).clamp(-36.0, 36.0);
         final int o = (y * w + x) * 3;
         rgb[o] = (rgb[o] + d).round().clamp(0, 255);
         rgb[o + 1] = (rgb[o + 1] + d).round().clamp(0, 255);
@@ -754,29 +780,6 @@ class ScanEnhancer {
         s[row + x + 1] = s[prev + x + 1] + rowSum;
       }
     }
-  }
-
-  static Uint8List _dropSpecks(Uint8List bw, int w, int h) {
-    final Uint8List mask = Uint8List(w * h);
-    for (int i = 0; i < bw.length; i++) {
-      mask[i] = bw[i] == 0 ? 1 : 0;
-    }
-    final _Blob? blob = _largestBlob(mask, w, h, wantValue: 1, allLabels: true);
-    if (blob == null) {
-      return bw;
-    }
-    // 面积阈值随分辨率缩放：去掉铅笔灰、纸张纤维这类小点
-    final int minArea = math.max(16, (w * h / 120000).round());
-    final Uint8List out = Uint8List.fromList(bw);
-    final Int32List labels = blob.labels;
-    final Int32List sizes = blob.sizes;
-    for (int i = 0; i < w * h; i++) {
-      final int lb = labels[i];
-      if (lb > 0 && sizes[lb] < minArea) {
-        out[i] = 255;
-      }
-    }
-    return out;
   }
 
   static Float64List _integral(Uint8List g, int w, int h) {
@@ -828,108 +831,6 @@ class ScanEnhancer {
   }
 
   // ---------------------------------------------------------------------------
-  // 连通域
-  // ---------------------------------------------------------------------------
-
-  static _Blob? _largestBlob(
-    Uint8List mask,
-    int w,
-    int h, {
-    required int wantValue,
-    bool allLabels = false,
-  }) {
-    final Int32List labels = Int32List(w * h);
-    final List<int> parent = <int>[0];
-    final List<int> size = <int>[0];
-
-    int find(int a) {
-      int r = a;
-      while (parent[r] != r) {
-        r = parent[r];
-      }
-      int c = a;
-      while (parent[c] != c) {
-        final int nxt = parent[c];
-        parent[c] = r;
-        c = nxt;
-      }
-      return r;
-    }
-
-    int union(int a, int b) {
-      int ra = find(a);
-      int rb = find(b);
-      if (ra == rb) {
-        return ra;
-      }
-      if (size[ra] < size[rb]) {
-        final int t = ra;
-        ra = rb;
-        rb = t;
-      }
-      parent[rb] = ra;
-      size[ra] += size[rb];
-      return ra;
-    }
-
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        final int i = y * w + x;
-        if (mask[i] != wantValue) {
-          continue;
-        }
-        final int left = x > 0 ? labels[i - 1] : 0;
-        final int up = y > 0 ? labels[i - w] : 0;
-        if (left == 0 && up == 0) {
-          final int nl = parent.length;
-          parent.add(nl);
-          size.add(1);
-          labels[i] = nl;
-        } else if (left != 0 && up != 0) {
-          labels[i] = union(left, up);
-        } else {
-          labels[i] = left != 0 ? left : up;
-          size[find(labels[i])]++;
-        }
-      }
-    }
-    if (parent.length == 1) {
-      return null;
-    }
-    // 统计各根的总面积
-    final Int32List total = Int32List(parent.length);
-    for (int i = 0; i < w * h; i++) {
-      final int l = labels[i];
-      if (l != 0) {
-        total[find(l)]++;
-      }
-    }
-    int bestLabel = 0;
-    int bestArea = 0;
-    for (int l = 1; l < parent.length; l++) {
-      if (find(l) != l) {
-        continue;
-      }
-      if (total[l] > bestArea) {
-        bestArea = total[l];
-        bestLabel = l;
-      }
-    }
-    if (bestLabel == 0) {
-      return null;
-    }
-    for (int i = 0; i < w * h; i++) {
-      if (labels[i] != 0) {
-        labels[i] = find(labels[i]);
-      }
-    }
-    return _Blob(
-      label: bestLabel,
-      area: bestArea,
-      labels: labels,
-      sizes: total,
-    );
-  }
 }
 
 class _Pt {
@@ -947,16 +848,3 @@ class _Quad {
   final int outHeight;
 }
 
-class _Blob {
-  const _Blob({
-    required this.label,
-    required this.area,
-    required this.labels,
-    required this.sizes,
-  });
-
-  final int label;
-  final int area;
-  final Int32List labels;
-  final Int32List sizes;
-}

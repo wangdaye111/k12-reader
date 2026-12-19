@@ -66,6 +66,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   String? _cameraError;
   bool _torchOn = false;
   bool _blackWhite = false;
+  bool _liveDetect = true;
   bool _autoCapture = false;
   bool _capturing = false;
   bool _flash = false;
@@ -107,12 +108,16 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
           break;
         }
       }
+      // iOS 用最高分辨率拍成片：以前用 high 实际只有 720p，试卷小字会糊。
+      // max 预设下每帧是 8~12MP 大图，不能再逐帧送回 Dart 做实时找边（内存/CPU 会爆），
+      // 所以 iOS 关掉实时流，纸张四角改由成片上的 Vision 自动检测（见 material_library）。
+      final bool hiRes = defaultTargetPlatform == TargetPlatform.iOS;
       final CameraController ctrl = CameraController(
         target,
-        ResolutionPreset.high,
+        hiRes ? ResolutionPreset.max : ResolutionPreset.high,
         enableAudio: false,
         // iOS 取景纹理走 BGRA；Android 用 YUV 亮度平面，省流量不闪退。
-        imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS
+        imageFormatGroup: hiRes
             ? ImageFormatGroup.bgra8888
             : ImageFormatGroup.yuv420,
       );
@@ -122,10 +127,16 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         return;
       }
       _controller = ctrl;
-      try {
-        await ctrl.startImageStream(_onCameraFrame);
-      } catch (_) {
-        // 个别设备不支持实时预览帧：仍可手动按快门拍照。
+      if (hiRes) {
+        _liveDetect = false;
+        _autoCapture = false;
+      } else {
+        try {
+          await ctrl.startImageStream(_onCameraFrame);
+        } catch (_) {
+          // 个别设备不支持实时预览帧：仍可手动按快门拍照。
+          _liveDetect = false;
+        }
       }
       if (mounted) {
         setState(() {});
@@ -461,9 +472,11 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     final CameraController? ctrl = _controller;
     final String status = _capturing
         ? '正在拍摄…'
-        : _quad != null
-            ? (_autoCapture ? '保持稳定，自动拍摄' : '已框选页面，可拖角微调')
-            : '把试卷放进画面，自动框选四边';
+        : _liveDetect
+            ? (_quad != null
+                ? (_autoCapture ? '保持稳定，自动拍摄' : '已框选页面，可拖角微调')
+                : '把试卷放进画面，自动框选四边')
+            : '高清拍摄：把试卷放进取景框，拍完自动框选拉正';
     return Stack(
       children: <Widget>[
         Positioned.fill(child: _buildCameraOrHint(ctrl)),
@@ -636,13 +649,15 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
                 selected: _blackWhite,
                 onTap: () => setState(() => _blackWhite = true),
               ),
-              const SizedBox(width: 18),
-              _ModeChip(
-                label: '自动拍',
-                icon: Icons.auto_awesome,
-                selected: _autoCapture,
-                onTap: () => setState(() => _autoCapture = !_autoCapture),
-              ),
+              if (_liveDetect) ...<Widget>[
+                const SizedBox(width: 18),
+                _ModeChip(
+                  label: '自动拍',
+                  icon: Icons.auto_awesome,
+                  selected: _autoCapture,
+                  onTap: () => setState(() => _autoCapture = !_autoCapture),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
