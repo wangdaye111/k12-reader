@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// 当前安装版本：必须与 pubspec.yaml 的 version 一起改（1.0.1+2 → 1.0.1 / 2）。
-const String kAppVersion = '1.1.9';
-const int kAppBuild = 20;
+const String kAppVersion = '1.1.10';
+const int kAppBuild = 21;
 
 /// 自更新清单地址（EchoSync 隧道公网托管，见 MIKE H:\work\echosync\k12_update.py）。
 const String kUpdateManifestUrl = 'https://echosync.top/k12/update.json';

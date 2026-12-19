@@ -530,15 +530,6 @@ class _ReaderScreenState extends State<ReaderScreen>
                 child: SafeArea(bottom: false, child: _buildNavPill()),
               ),
               if (_chromeVisible) ..._buildOverlays(),
-              if (!_chromeVisible)
-                // 明确给高度，Stack 里的定位和命中区域才对得上。
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 56,
-                  child: _buildHandle(),
-                ),
               // 全屏时侧栏浮在页面右边，不压缩书页大小。
               if (!_chromeVisible && _stripOpen)
                 Positioned(top: 0, right: 0, bottom: 0, child: _buildSideStrip(floating: true)),
@@ -1612,104 +1603,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  /// 全屏时贴在底部的极简控制条：翻页、页码、选页、退出全屏。
-  Widget _buildHandle() {
-    final int endPage = math.min(_page + _shownPages - 1, _pageCount);
-    final String pageLabel = _shownPages > 1 ? '$_page-$endPage' : '$_page';
-    final bool canPrev = _page > 1;
-    final bool canNext = endPage < _pageCount;
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        decoration: BoxDecoration(
-          color: AppTheme.surface.withValues(alpha: 0.80),
-          borderRadius: BorderRadius.circular(19),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _fsAction(
-              icon: Icons.chevron_left,
-              onTap: canPrev ? () => _step(_spread ? -2 : -1) : null,
-            ),
-            // 页码只显示、不响应点击，免得讲课时笔尖扫到弹出跳页框。
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                '$pageLabel / $_pageCount',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textSecondary,
-                ),
-              ),
-            ),
-            _fsAction(
-              icon: Icons.chevron_right,
-              onTap: canNext ? () => _step(_spread ? 2 : 1) : null,
-            ),
-            _fsAction(
-              icon: Icons.view_carousel_outlined,
-              onTap: _pageCount == 0 ? null : _openStrip,
-            ),
-            Container(
-              width: 1,
-              height: 16,
-              margin: const EdgeInsets.symmetric(horizontal: 2),
-              color: AppTheme.border,
-            ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _setChrome(true),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.fullscreen_exit,
-                      size: 15,
-                      color: AppTheme.textSecondary,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '退出全屏',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
-
-  Widget _fsAction({required IconData icon, required VoidCallback? onTap}) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        width: 40,
-        height: 38,
-        child: Icon(
-          icon,
-          size: 22,
-          color: onTap == null
-              ? AppTheme.textSecondary.withValues(alpha: 0.28)
-              : AppTheme.textSecondary,
-        ),
-      ),
-    );
-  }
-}
 
 class _ToolButton extends StatelessWidget {
   const _ToolButton({
