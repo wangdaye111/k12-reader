@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/doc_edge_detector.dart';
+import '../pad/app_shell.dart';
 
 /// 拍好的一页：临时文件 + 成片风格（true = 黑白扫描件，false = 彩色超清）。
 class ScannedPhoto {
@@ -85,11 +86,34 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   DateTime? _lastCapture;
 
   final List<_Shot> _shots = <_Shot>[];
+  AppShellController? _shell;
 
   @override
   void initState() {
     super.initState();
     _initCamera();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_shell == null) {
+      _shell = AppShellScope.maybeOf(context);
+      _shell?.scratchButtonVisible.value = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _shell?.scratchButtonVisible.value = true;
+    _shell = null;
+    final CameraController? ctrl = _controller;
+    _controller = null;
+    if (ctrl != null) {
+      ctrl.stopImageStream().catchError((Object _) {});
+      ctrl.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _initCamera() async {
@@ -159,17 +183,6 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
       return '没有相机权限，请到系统设置里打开 K12 Reader 的相机权限。';
     }
     return '打不开相机：${e.description ?? e.code}';
-  }
-
-  @override
-  void dispose() {
-    final CameraController? ctrl = _controller;
-    _controller = null;
-    if (ctrl != null) {
-      ctrl.stopImageStream().catchError((Object _) {});
-      ctrl.dispose();
-    }
-    super.dispose();
   }
 
   // ---------------------------------------------------------------------------
@@ -361,11 +374,14 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         _quadEdited = false;
       });
       unawaited(
-        file.readAsBytes().then((Uint8List bytes) {
-          if (mounted) {
-            setState(() => shot.thumb = bytes);
-          }
-        }).catchError((Object _) {}),
+        file
+            .readAsBytes()
+            .then((Uint8List bytes) {
+              if (mounted) {
+                setState(() => shot.thumb = bytes);
+              }
+            })
+            .catchError((Object _) {}),
       );
       Timer(const Duration(milliseconds: 140), () {
         if (mounted) {
@@ -473,10 +489,10 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     final String status = _capturing
         ? '正在拍摄…'
         : _liveDetect
-            ? (_quad != null
-                ? (_autoCapture ? '保持稳定，自动拍摄' : '已框选页面，可拖角微调')
-                : '把试卷放进画面，自动框选四边')
-            : '高清拍摄：把试卷放进取景框，拍完自动框选拉正';
+        ? (_quad != null
+              ? (_autoCapture ? '保持稳定，自动拍摄' : '已框选页面，可拖角微调')
+              : '把试卷放进画面，自动框选四边')
+        : '高清拍摄：把试卷放进取景框，拍完自动框选拉正';
     return Stack(
       children: <Widget>[
         Positioned.fill(child: _buildCameraOrHint(ctrl)),
@@ -486,10 +502,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
           right: 16,
           child: Row(
             children: <Widget>[
-              _RoundIconButton(
-                icon: Icons.close,
-                onTap: _confirmDiscard,
-              ),
+              _RoundIconButton(icon: Icons.close, onTap: _confirmDiscard),
               const SizedBox(width: 12),
               Expanded(
                 child: Center(
@@ -588,8 +601,9 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     }
     final bool landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
-    final double aspect =
-        landscape ? ctrl.value.aspectRatio : 1 / ctrl.value.aspectRatio;
+    final double aspect = landscape
+        ? ctrl.value.aspectRatio
+        : 1 / ctrl.value.aspectRatio;
     _frameAspect = aspect;
     return Center(
       child: AspectRatio(
@@ -617,8 +631,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
                     ),
                   ),
                 ),
-                if (_flash)
-                  const ColoredBox(color: Color(0xCCFFFFFF)),
+                if (_flash) const ColoredBox(color: Color(0xCCFFFFFF)),
               ],
             );
           },
@@ -669,10 +682,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
                   child: _buildThumb(),
                 ),
               ),
-              _ShutterButton(
-                busy: _capturing,
-                onTap: _capture,
-              ),
+              _ShutterButton(busy: _capturing, onTap: _capture),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
@@ -800,8 +810,9 @@ class _ModeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color fg =
-        selected ? Colors.black : Colors.white.withValues(alpha: 0.86);
+    final Color fg = selected
+        ? Colors.black
+        : Colors.white.withValues(alpha: 0.86);
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -870,7 +881,11 @@ class _ShutterPainter extends CustomPainter {
       ..strokeWidth = 4
       ..color = _DocScannerScreenState._yellow;
     canvas.drawCircle(c, size.width / 2 - 10, inner);
-    canvas.drawCircle(c, size.width / 2 - 17, Paint()..color = const Color(0xFF101114));
+    canvas.drawCircle(
+      c,
+      size.width / 2 - 17,
+      Paint()..color = const Color(0xFF101114),
+    );
   }
 
   @override
@@ -936,6 +951,81 @@ class _QuadPainter extends CustomPainter {
 
   static const Color _yellow = _DocScannerScreenState._yellow;
 
+  /// 常驻取景框：没有实时纸边检测（如 iOS 最高分辨率拍照）时，
+  /// 也始终在预览上画一个 A4 比例的黄角取景框，方便把页面对准。
+  void _paintGuide(Canvas canvas, Size size) {
+    const double pageRatio = 210 / 297;
+    const double maxW = 0.86;
+    const double maxH = 0.78;
+    double w = size.width * maxW;
+    double h = w / pageRatio;
+    if (h > size.height * maxH) {
+      h = size.height * maxH;
+      w = h * pageRatio;
+    }
+    final Rect frame = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: w,
+      height: h,
+    );
+    final RRect rr = RRect.fromRectAndRadius(frame, const Radius.circular(20));
+    final Path outside = Path.combine(
+      PathOperation.difference,
+      Path()..addRect(Offset.zero & size),
+      Path()..addRRect(rr),
+    );
+    canvas.drawPath(
+      outside,
+      Paint()..color = Colors.black.withValues(alpha: 0.22),
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = Colors.white.withValues(alpha: 0.72),
+    );
+
+    const double len = 30;
+    const double r = 20;
+    final Path brackets = Path()
+      ..moveTo(frame.left, frame.top + len)
+      ..lineTo(frame.left, frame.top + r)
+      ..quadraticBezierTo(frame.left, frame.top, frame.left + r, frame.top)
+      ..lineTo(frame.left + len, frame.top)
+      ..moveTo(frame.right - len, frame.top)
+      ..lineTo(frame.right - r, frame.top)
+      ..quadraticBezierTo(frame.right, frame.top, frame.right, frame.top + r)
+      ..lineTo(frame.right, frame.top + len)
+      ..moveTo(frame.right, frame.bottom - len)
+      ..lineTo(frame.right, frame.bottom - r)
+      ..quadraticBezierTo(
+        frame.right,
+        frame.bottom,
+        frame.right - r,
+        frame.bottom,
+      )
+      ..lineTo(frame.right - len, frame.bottom)
+      ..moveTo(frame.left + len, frame.bottom)
+      ..lineTo(frame.left + r, frame.bottom)
+      ..quadraticBezierTo(
+        frame.left,
+        frame.bottom,
+        frame.left,
+        frame.bottom - r,
+      )
+      ..lineTo(frame.left, frame.bottom - len);
+    canvas.drawPath(
+      brackets,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = _yellow,
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     // 中心准星。
@@ -958,6 +1048,9 @@ class _QuadPainter extends CustomPainter {
 
     final List<Offset>? q = quad;
     if (q == null) {
+      if (showReticle) {
+        _paintGuide(canvas, size);
+      }
       return;
     }
     final List<Offset> pts = <Offset>[
@@ -976,7 +1069,10 @@ class _QuadPainter extends CustomPainter {
       Path()..addRect(Offset.zero & size),
       path,
     );
-    canvas.drawPath(outside, Paint()..color = Colors.black.withValues(alpha: 0.14));
+    canvas.drawPath(
+      outside,
+      Paint()..color = Colors.black.withValues(alpha: 0.14),
+    );
 
     final Paint border = Paint()
       ..style = PaintingStyle.stroke

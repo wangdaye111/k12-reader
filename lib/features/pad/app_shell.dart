@@ -23,10 +23,17 @@ class AppShellController {
   /// 全局笔迹是否显示。默认关，历史遗留的红笔也不会再冒出来盖住页面。
   final ValueNotifier<bool> inkVisible = ValueNotifier<bool>(false);
 
+  /// 右下角「草稿纸」悬浮按钮是否显示。
+  ///
+  /// 拍照页右下角有自己的「完成」确认按钮，和草稿纸按钮叠在一起会点错，
+  /// 所以进出相机这类全屏工具页时由页面自己临时隐藏它。
+  final ValueNotifier<bool> scratchButtonVisible = ValueNotifier<bool>(true);
+
   void dispose() {
     inkEnabled.dispose();
     penToggleVisible.dispose();
     inkVisible.dispose();
+    scratchButtonVisible.dispose();
   }
 }
 
@@ -215,13 +222,19 @@ class _AppShellState extends State<AppShell> {
     if (atRight && atBottom) {
       return _PadDragMode.bottomRight;
     }
-    if (p.dx <= r.left + edge && p.dy > r.top + corner && p.dy < r.bottom - corner) {
+    if (p.dx <= r.left + edge &&
+        p.dy > r.top + corner &&
+        p.dy < r.bottom - corner) {
       return _PadDragMode.left;
     }
-    if (p.dx >= r.right - edge && p.dy > r.top + corner && p.dy < r.bottom - corner) {
+    if (p.dx >= r.right - edge &&
+        p.dy > r.top + corner &&
+        p.dy < r.bottom - corner) {
       return _PadDragMode.right;
     }
-    if (p.dy >= r.bottom - edge && p.dx > r.left + corner && p.dx < r.right - corner) {
+    if (p.dy >= r.bottom - edge &&
+        p.dx > r.left + corner &&
+        p.dx < r.right - corner) {
       return _PadDragMode.bottom;
     }
     if (p.dy >= r.top &&
@@ -416,18 +429,25 @@ class _AppShellState extends State<AppShell> {
               ),
 
               // 右下角按钮：草稿收起后才露出来，点一下以窗口态调出草稿纸。
-              if (!_padOpen)
-                Positioned(
-                  right: 16,
-                  bottom: 16,
-                  child: _PadToggleButton(
-                    open: false,
-                    onTap: () => setState(() {
-                      _padOpen = true;
-                      _padFullscreen = false;
-                    }),
-                  ),
-                ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _controller.scratchButtonVisible,
+                builder: (BuildContext context, bool showButton, Widget? _) {
+                  if (!showButton || _padOpen) {
+                    return const SizedBox.shrink();
+                  }
+                  return Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: _PadToggleButton(
+                      open: false,
+                      onTap: () => setState(() {
+                        _padOpen = true;
+                        _padFullscreen = false;
+                      }),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ),
