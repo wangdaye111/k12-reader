@@ -40,6 +40,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Stage? _stage;
   int? _grade;
+
+  /// 小学英语按册次再细分：上册 = A，下册 = B（3A / 3B / 4A …）。
+  String? _volume;
   String? _edition;
   String? _subject;
   ResourceType? _type;
@@ -258,6 +261,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return list;
   }
 
+  /// 小学英语（三～六年级）把上册 / 下册拆成 3A / 3B 这类选项展示。
+  bool get _gradeABMode =>
+      _subject == '英语' && (_stage == null || _stage == Stage.primary);
+
+  List<(int, String)> get _englishGradeVolumes {
+    if (!_gradeABMode) {
+      return const <(int, String)>[];
+    }
+    final Set<(int, String)> set = <(int, String)>{};
+    for (final Book b in _books) {
+      if (b.stage == Stage.primary &&
+          b.subject == '英语' &&
+          b.grade >= 1 &&
+          b.grade <= 6 &&
+          (b.volume == '上册' || b.volume == '下册')) {
+        set.add((b.grade, b.volume!));
+      }
+    }
+    final List<(int, String)> list = set.toList();
+    list.sort(((int, String) a, (int, String) b) {
+      final int c = a.$1.compareTo(b.$1);
+      if (c != 0) {
+        return c;
+      }
+      return (a.$2 == '上册' ? 0 : 1).compareTo(b.$2 == '上册' ? 0 : 1);
+    });
+    return list;
+  }
+
   /// 版本 chip 的固定顺序：先排常用的这几家，其余按目录里实际有的接在后面。
   static const List<String> _kEditionOrder = <String>[
     '人教版',
@@ -269,6 +301,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     '译林版',
     '冀教版',
     '重庆大学版',
+    '川教版',
+    '教科版',
+    '湘少版',
+    '科普版',
+    '接力版',
+    '陕旅版',
+    '鲁教湘教版',
+    '北京版',
   ];
 
   /// 把目录里的原始版本名归一到 chip 上显示的名字。
@@ -302,10 +342,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final List<String> known = _kEditionOrder
         .where(set.contains)
         .toList(growable: false);
-    final List<String> rest = set
-        .where((String e) => !_kEditionOrder.contains(e))
-        .toList()
-      ..sort();
+    final List<String> rest =
+        set.where((String e) => !_kEditionOrder.contains(e)).toList()..sort();
     return <String>[...known, ...rest];
   }
 
@@ -324,6 +362,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             return false;
           }
           if (_grade != null && b.grade != _grade) {
+            return false;
+          }
+          if (_volume != null && b.volume != _volume) {
             return false;
           }
           if (_edition != null && _editionLabel(b.edition) != _edition) {
@@ -347,6 +388,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     setState(() {
       _stage = null;
       _grade = null;
+      _volume = null;
       _edition = null;
       _subject = null;
       _type = null;
@@ -358,6 +400,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _hasFilter =>
       _stage != null ||
       _grade != null ||
+      _volume != null ||
       _edition != null ||
       _subject != null ||
       _type != null ||
@@ -574,6 +617,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onTap: () => setState(() {
                     _stage = null;
                     _grade = null;
+                    _volume = null;
                   }),
                 ),
                 for (final Stage s in Stage.values)
@@ -583,6 +627,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onTap: () => setState(() {
                       _stage = s;
                       _grade = null;
+                      _volume = null;
                       _subject = null;
                       _edition = null;
                     }),
@@ -627,8 +672,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   selected: _subject == null,
                   onTap: () => setState(() {
                     _subject = null;
-                    if (_edition != null &&
-                        !_editions.contains(_edition)) {
+                    _volume = null;
+                    if (_edition != null && !_editions.contains(_edition)) {
                       _edition = null;
                     }
                   }),
@@ -638,7 +683,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     label: s,
                     selected: _subject == s,
                     onTap: () => setState(() {
+                      if (_subject != s &&
+                          s == '英语' &&
+                          _grade != null &&
+                          _grade! >= 1 &&
+                          _grade! <= 6 &&
+                          _volume == null) {
+                        // 从别的科目切到英语：原来选的是「三年级」，
+                        // 英语按 3A / 3B 分册，旧的年级选项不再适用，先清掉。
+                        _grade = null;
+                      }
                       _subject = s;
+                      if (s != '英语') {
+                        _volume = null;
+                      }
                       // 换科目后如果当前版本这科没有，就退回「全部」，
                       // 不然会看到 0 本还以为是加载失败。
                       if (_edition != null &&
@@ -658,14 +716,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _Chip(
                   label: '全部',
                   selected: _grade == null,
-                  onTap: () => setState(() => _grade = null),
+                  onTap: () => setState(() {
+                    _grade = null;
+                    _volume = null;
+                  }),
                 ),
-                for (final int g in _grades)
-                  _Chip(
-                    label: _gradeName(g),
-                    selected: _grade == g,
-                    onTap: () => setState(() => _grade = g),
-                  ),
+                if (_englishGradeVolumes.isNotEmpty) ...<Widget>[
+                  for (final (int g, String vol) in _englishGradeVolumes)
+                    _Chip(
+                      label: '$g${vol == '上册' ? 'A' : 'B'}',
+                      selected: _grade == g && _volume == vol,
+                      onTap: () => setState(() {
+                        _grade = g;
+                        _volume = vol;
+                      }),
+                    ),
+                  if (_stage == null)
+                    for (final int g in _grades.where((int g) => g > 6))
+                      _Chip(
+                        label: _gradeName(g),
+                        selected: _grade == g && _volume == null,
+                        onTap: () => setState(() {
+                          _grade = g;
+                          _volume = null;
+                        }),
+                      ),
+                ] else
+                  for (final int g in _grades)
+                    _Chip(
+                      label: _gradeName(g),
+                      selected: _grade == g,
+                      onTap: () => setState(() {
+                        _grade = g;
+                        _volume = null;
+                      }),
+                    ),
               ],
             ),
             const SizedBox(height: 16),
@@ -1082,9 +1167,11 @@ class _BookCard extends StatelessWidget {
                           book.cover!,
                           fit: BoxFit.cover,
                           alignment: Alignment.topCenter,
-                          errorBuilder:
-                              (BuildContext _, Object _, StackTrace? _) =>
-                                  _placeholderCover(base),
+                          errorBuilder: (
+                            BuildContext _,
+                            Object _,
+                            StackTrace? _,
+                          ) => _placeholderCover(base),
                         )
                       else
                         _placeholderCover(base),

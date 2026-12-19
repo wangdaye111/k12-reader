@@ -375,6 +375,135 @@ class _ReaderScreenState extends State<ReaderScreen>
   /// 翻页方向：1 往后翻（内容向左走），-1 往前翻。
   int _flipDir = 1;
 
+  // 双页摊开时两页之间的书缝宽度（布局与跨页连笔换算共用）。
+  static const double _pageGap = 14;
+
+  /// 跨页连笔状态：一次拖笔从一页划到另一页时，由阅读器在两层之间接力。
+  int? _crossPointer;
+  int? _crossSourcePage;
+  int? _crossTargetPage;
+  int? _crossActivePage;
+
+  void _endCrossActive(int pointer) {
+    final int? active = _crossActivePage;
+    if (active == null) {
+      return;
+    }
+    _layerKeys[active]?.currentState?.foreignStrokeEnd(pointer);
+    _crossActivePage = null;
+  }
+
+  void _finishCross(int pointer) {
+    if (_crossPointer != pointer) {
+      return;
+    }
+    _endCrossActive(pointer);
+    _crossPointer = null;
+    _crossSourcePage = null;
+    _crossTargetPage = null;
+  }
+
+  double _crossPressure(PointerEvent event) =>
+      event.kind == PointerDeviceKind.stylus
+      ? event.pressure.clamp(0.05, 1.0)
+      : 0.7;
+
+  void _driveCross(
+    int page,
+    double localX,
+    double localY,
+    double width,
+    double height,
+    double pressure,
+    int pointer,
+  ) {
+    final AnnotationLayerState? layer = _layerKeys[page]?.currentState;
+    if (layer == null) {
+      _endCrossActive(pointer);
+      return;
+    }
+    final double nx = (localX / width).clamp(0.0, 1.0);
+    final double ny = (localY / height).clamp(0.0, 1.0);
+    if (_crossActivePage != page) {
+      _endCrossActive(pointer);
+      layer.foreignStrokeBegin(pointer, nx, ny, pressure);
+      _crossActivePage = page;
+      _activeLayerPage = page;
+    } else {
+      layer.foreignStrokeMove(pointer, nx, ny, pressure);
+    }
+  }
+
+  void _updateCrossDrag(
+    PointerMoveEvent event,
+    Size size,
+    int srcPage,
+    int dstPage,
+  ) {
+    final double w = size.width;
+    final double h = size.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    final Offset local = event.localPosition;
+    final bool srcIsLeft = srcPage == _page;
+    final double xDst = srcIsLeft
+        ? local.dx - (w + _pageGap)
+        : local.dx + (w + _pageGap);
+    final bool inDst = xDst >= 0 && xDst <= w;
+    final bool inSrc = local.dx >= 0 && local.dx <= w;
+    final double pressure = _crossPressure(event);
+    if (inDst) {
+      _driveCross(dstPage, xDst, local.dy, w, h, pressure, event.pointer);
+    } else if (inSrc) {
+      _driveCross(srcPage, local.dx, local.dy, w, h, pressure, event.pointer);
+    } else {
+      // 笔尖在书缝里：给上一段收尾，别在页边拖出竖线。
+      _endCrossActive(event.pointer);
+    }
+  }
+
+  /// 返回 true 表示相邻页接住了这一笔；false 则本页照旧按页边裁剪。
+  bool _handleCrossMove(int srcPage, PointerMoveEvent event, Size size) {
+    if (_shownPages < 2) {
+      return false;
+    }
+    if (_crossPointer == event.pointer &&
+        _crossSourcePage != null &&
+        _crossTargetPage != null) {
+      _updateCrossDrag(event, size, _crossSourcePage!, _crossTargetPage!);
+      return true;
+    }
+    final int left = _page;
+    final int right = _page + 1;
+    final Offset local = event.localPosition;
+    late int src;
+    late int dst;
+    if (srcPage == left) {
+      // 左页只有右侧有相邻页；往左越界不接力。
+      if (local.dx <= size.width) {
+        return false;
+      }
+      src = left;
+      dst = right;
+    } else if (srcPage == right) {
+      // 右页只有左侧有相邻页；往右越界不接力。
+      if (local.dx >= 0) {
+        return false;
+      }
+      src = right;
+      dst = left;
+    } else {
+      return false;
+    }
+    _crossPointer = event.pointer;
+    _crossSourcePage = src;
+    _crossTargetPage = dst;
+    _crossActivePage = null;
+    _updateCrossDrag(event, size, src, dst);
+    return true;
+  }
+
   void _goTo(int page) {
     if (_pageCount == 0) {
       return;
@@ -387,6 +516,10 @@ class _ReaderScreenState extends State<ReaderScreen>
     // 一次跨很多页（跳页、点缩略图）就不做滑动，避免一长串页面一起飞。
     final bool animate = delta.abs() <= 2;
     _stopZoomAnim();
+    _crossPointer = null;
+    _crossSourcePage = null;
+    _crossTargetPage = null;
+    _crossActivePage = null;
     setState(() {
       if (animate) {
         _flipFrom = _page;
@@ -659,7 +792,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         builder: (BuildContext context, BoxConstraints constraints) {
           final double ratio = _ratioOf(_page);
           final int shown = _shownPages;
-          final double gap = shown > 1 ? 14 : 0;
+          final double gap = shown > 1 ? _pageGap : 0;
 
           double height = constraints.maxHeight;
           double width = height * ratio;
@@ -735,7 +868,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (firstPage + shown - 1 > _pageCount) {
       shown = math.max(1, _pageCount - firstPage + 1);
     }
-    final double gap = shown > 1 ? 14 : 0;
+    final double gap = shown > 1 ? _pageGap : 0;
 
     double height = constraints.maxHeight;
     double width = height * ratio;
@@ -999,6 +1132,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                 onActivated: () {
                   _activeLayerPage = page;
                 },
+                onCrossMove: (PointerMoveEvent e, Size s) =>
+                    _handleCrossMove(page, e, s),
+                onCrossEnd: (PointerEvent e, Size s) => _finishCross(e.pointer),
               ),
             ),
           ],

@@ -145,6 +145,8 @@ class AnnotationLayer extends StatefulWidget {
     this.onSaved,
     this.onChanged,
     this.onActivated,
+    this.onCrossMove,
+    this.onCrossEnd,
   });
 
   final String bookId;
@@ -169,6 +171,13 @@ class AnnotationLayer extends StatefulWidget {
 
   /// 用户在本页落笔时回调，阅读器用它记住当前正在操作的是哪一页（双页摊开时用）。
   final VoidCallback? onActivated;
+
+  /// 双页摊开时，笔尖从本页边缘划到书缝或相邻页：
+  /// 返回 true 表示由相邻页接着画（本页这一段先收尾）。
+  final bool Function(PointerMoveEvent event, Size size)? onCrossMove;
+
+  /// 跨页连笔过程中抬笔 / 取消。
+  final void Function(PointerEvent event, Size size)? onCrossEnd;
 
   @override
   AnnotationLayerState createState() => _AnnotationLayerState();
@@ -196,6 +205,13 @@ abstract class AnnotationLayerState extends State<AnnotationLayer> {
 
   /// 移动套索选中的笔迹（屏幕像素位移）。
   void nudgeSelected(Offset pixelDelta);
+
+  /// 跨页连笔：由相邻页接管同一支笔的轨迹（坐标为本页归一化坐标）。
+  void foreignStrokeBegin(int pointer, double x, double y, double pressure);
+
+  void foreignStrokeMove(int pointer, double x, double y, double pressure);
+
+  void foreignStrokeEnd(int pointer);
 }
 
 class _AddOp {
@@ -254,6 +270,9 @@ class _AnnotationLayerState extends AnnotationLayerState {
 
   List<(int, Stroke)>? _erasing;
   int? _activePointer;
+
+  /// 笔迹已经划出本页、由相邻页接管；后续移动 / 抬笔只转发，不再画在本页。
+  bool _forwarding = false;
 
   @override
   void initState() {
@@ -480,16 +499,76 @@ class _AnnotationLayerState extends AnnotationLayerState {
     };
   }
 
+  double _pressureOf(PointerEvent event) =>
+      event.kind == PointerDeviceKind.stylus
+      ? event.pressure.clamp(0.05, 1.0)
+      : 0.7;
+
   StrokePoint _pointOf(PointerEvent event, Size size) {
     final Offset local = event.localPosition;
-    final double pressure = event.kind == PointerDeviceKind.stylus
-        ? event.pressure.clamp(0.05, 1.0)
-        : 0.7;
+    final double pressure = _pressureOf(event);
     return StrokePoint(
       (local.dx / size.width).clamp(0.0, 1.0),
       (local.dy / size.height).clamp(0.0, 1.0),
       pressure,
     );
+  }
+
+  @override
+  void foreignStrokeBegin(int pointer, double x, double y, double pressure) {
+    if (widget.tool != ReaderTool.pen &&
+        widget.tool != ReaderTool.highlighter) {
+      return;
+    }
+    _activePointer = pointer;
+    _currentKind = widget.tool == ReaderTool.highlighter
+        ? PenKind.highlighter
+        : PenKind.pen;
+    _currentColor = widget.color.toARGB32();
+    _currentWidth = widget.tool == ReaderTool.highlighter
+        ? widget.strokeWidth * 4
+        : widget.strokeWidth;
+    _current = <StrokePoint>[
+      StrokePoint(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), pressure),
+    ];
+    _markActive();
+  }
+
+  @override
+  void foreignStrokeMove(int pointer, double x, double y, double pressure) {
+    if (_activePointer != pointer || _current == null) {
+      return;
+    }
+    _current!.add(StrokePoint(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), pressure));
+    _markActive();
+  }
+
+  @override
+  void foreignStrokeEnd(int pointer) {
+    if (_activePointer != pointer) {
+      return;
+    }
+    _activePointer = null;
+    _commitFreehand();
+  }
+
+  void _commitFreehand() {
+    final List<StrokePoint>? points = _current;
+    _current = null;
+    if (points == null || points.length < 2) {
+      _markActive();
+      return;
+    }
+    final Stroke stroke = Stroke(
+      kind: _currentKind,
+      color: _currentColor,
+      width: _currentWidth,
+      points: List<StrokePoint>.unmodifiable(points),
+    );
+    _strokes.add(stroke);
+    _undoStack.add(_AddOp(stroke));
+    _redoStack.clear();
+    _commit();
   }
 
   void _onDown(PointerDownEvent event, Size size) {
@@ -499,6 +578,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
     widget.onActivated?.call();
     _lastSize = size;
     _activePointer = event.pointer;
+    _forwarding = false;
     final StrokePoint point = _pointOf(event, size);
 
     switch (widget.tool) {
@@ -553,6 +633,10 @@ class _AnnotationLayerState extends AnnotationLayerState {
       return;
     }
     _lastSize = size;
+    if (_forwarding) {
+      widget.onCrossMove?.call(event, size);
+      return;
+    }
     if (_erasing != null) {
       _eraserPos = event.localPosition;
       _eraseAt(event.localPosition, size);
@@ -592,13 +676,33 @@ class _AnnotationLayerState extends AnnotationLayerState {
     }
 
     if (_current != null) {
-      _current!.add(point);
+      final Offset raw = event.localPosition;
+      if ((raw.dx < 0 || raw.dx > size.width) && widget.onCrossMove != null) {
+        // 双页摊开：先问相邻页接不接这一笔；接的话本页在页边收尾。
+        if (widget.onCrossMove!(event, size)) {
+          final double edgeX = raw.dx > size.width ? 1.0 : 0.0;
+          final double edgeY = (raw.dy / size.height).clamp(0.0, 1.0);
+          _current!.add(StrokePoint(edgeX, edgeY, _pressureOf(event)));
+          _markActive();
+          _forwarding = true;
+          _commitFreehand();
+          return;
+        }
+      }
+      _current!.add(_pointOf(event, size));
       _markActive();
     }
   }
 
   void _onUp(PointerEvent event, Size size) {
     if (_activePointer != event.pointer) {
+      return;
+    }
+    if (_forwarding) {
+      _forwarding = false;
+      widget.onCrossEnd?.call(event, size);
+      _activePointer = null;
+      _eraserPos = null;
       return;
     }
     _activePointer = null;
@@ -680,26 +784,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
     }
 
     // 自由笔。
-    final List<StrokePoint>? points = _current;
-    _current = null;
-    if (points == null) {
-      _markActive();
-      return;
-    }
-    if (points.length < 2) {
-      _markActive();
-      return;
-    }
-    final Stroke stroke = Stroke(
-      kind: _currentKind,
-      color: _currentColor,
-      width: _currentWidth,
-      points: List<StrokePoint>.unmodifiable(points),
-    );
-    _strokes.add(stroke);
-    _undoStack.add(_AddOp(stroke));
-    _redoStack.clear();
-    _commit();
+    _commitFreehand();
   }
 
   void _eraseAt(Offset local, Size size) {
