@@ -144,6 +144,7 @@ class AnnotationLayer extends StatefulWidget {
     this.allowFingerDrawing = false,
     this.onSaved,
     this.onChanged,
+    this.onActivated,
   });
 
   final String bookId;
@@ -165,6 +166,9 @@ class AnnotationLayer extends StatefulWidget {
 
   /// 批注状态（可撤销 / 可重做 / 是否有内容）发生变化时回调，用于刷新工具栏。
   final VoidCallback? onChanged;
+
+  /// 用户在本页落笔时回调，阅读器用它记住当前正在操作的是哪一页（双页摊开时用）。
+  final VoidCallback? onActivated;
 
   @override
   AnnotationLayerState createState() => _AnnotationLayerState();
@@ -492,6 +496,7 @@ class _AnnotationLayerState extends AnnotationLayerState {
     if (!_accepts(event) || widget.tool == ReaderTool.hand) {
       return;
     }
+    widget.onActivated?.call();
     _lastSize = size;
     _activePointer = event.pointer;
     final StrokePoint point = _pointOf(event, size);
@@ -777,45 +782,57 @@ class _AnnotationLayerState extends AnnotationLayerState {
     final bool drawing = widget.tool != ReaderTool.hand;
     return IgnorePointer(
       ignoring: !drawing,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final Size size = Size(constraints.maxWidth, constraints.maxHeight);
-          _lastSize = size;
-          return Listener(
-            // 自己独占指针：写在页面上的笔迹不接受下层抢笔。
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (PointerDownEvent e) => _onDown(e, size),
-            onPointerMove: (PointerMoveEvent e) => _onMove(e, size),
-            onPointerUp: (PointerUpEvent e) => _onUp(e, size),
-            onPointerCancel: (PointerCancelEvent e) => _onUp(e, size),
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                // 已落笔的笔迹单独一层：写完一笔才重画一次。
-                RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _StrokesPainter(
-                      this,
-                      repaint: _staticTick,
-                    ),
-                    isComplex: true,
-                    willChange: false,
-                  ),
+      child: RawGestureDetector(
+        // 触控笔落笔时立刻在手势竞技场里抢先接管：
+        // 否则 Apple Pencil 在放大后的页面上写字，外层 InteractiveViewer
+        // 会把同一支笔的移动当成单指平移，画面就会跟着笔跑。
+        // 只拦 stylus；手指（touch）照常交给 InteractiveViewer 捏合 / 平移。
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          EagerGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                () => EagerGestureRecognizer(
+                  supportedDevices: const <PointerDeviceKind>{
+                    PointerDeviceKind.stylus,
+                  },
                 ),
-                // 正在写的这一笔单独一层：每来一个笔尖采样只重画这一笔。
-                RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _ActivePainter(
-                      this,
-                      repaint: _activeTick,
-                    ),
-                    willChange: true,
-                  ),
-                ),
-              ],
-            ),
-          );
+                (EagerGestureRecognizer _) {},
+              ),
         },
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final Size size = Size(constraints.maxWidth, constraints.maxHeight);
+            _lastSize = size;
+            return Listener(
+              // 自己独占指针：写在页面上的笔迹不接受下层抢笔。
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (PointerDownEvent e) => _onDown(e, size),
+              onPointerMove: (PointerMoveEvent e) => _onMove(e, size),
+              onPointerUp: (PointerUpEvent e) => _onUp(e, size),
+              onPointerCancel: (PointerCancelEvent e) => _onUp(e, size),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  // 已落笔的笔迹单独一层：写完一笔才重画一次。
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _StrokesPainter(this, repaint: _staticTick),
+                      isComplex: true,
+                      willChange: false,
+                    ),
+                  ),
+                  // 正在写的这一笔单独一层：每来一个笔尖采样只重画这一笔。
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _ActivePainter(this, repaint: _activeTick),
+                      willChange: true,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1043,10 +1060,7 @@ void _paintStroke(
     return;
   }
 
-  Offset prevMid = Offset(
-    (p[0].dx + p[1].dx) / 2,
-    (p[0].dy + p[1].dy) / 2,
-  );
+  Offset prevMid = Offset((p[0].dx + p[1].dx) / 2, (p[0].dy + p[1].dy) / 2);
   paint.strokeWidth = widthAt(points[0]);
   canvas.drawLine(p[0], prevMid, paint);
   for (var i = 1; i < p.length - 1; i++) {
@@ -1093,11 +1107,9 @@ void _paintArrowHead(Canvas canvas, Offset from, Offset to, Paint paint) {
   );
   const double spread = 0.42;
   final Offset a =
-      to -
-      Offset(math.cos(angle - spread), math.sin(angle - spread)) * length;
+      to - Offset(math.cos(angle - spread), math.sin(angle - spread)) * length;
   final Offset b =
-      to -
-      Offset(math.cos(angle + spread), math.sin(angle + spread)) * length;
+      to - Offset(math.cos(angle + spread), math.sin(angle + spread)) * length;
   canvas.drawLine(to, a, paint);
   canvas.drawLine(to, b, paint);
 }

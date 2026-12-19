@@ -130,21 +130,92 @@ class _ReaderScreenState extends State<ReaderScreen>
   GlobalKey<AnnotationLayerState> _keyFor(int page) =>
       _layerKeys.putIfAbsent(page, () => GlobalKey<AnnotationLayerState>());
 
+  /// 双页摊开时最近落笔的是哪一页（撤销 / 重做 / 删除选中优先作用在这一页）。
+  int? _activeLayerPage;
+
   AnnotationLayerState? get _currentLayer => _layerKeys[_page]?.currentState;
+
+  /// 当前屏幕上显示的所有页的批注层（书页双页摊开时是两页）。
+  List<AnnotationLayerState> get _visibleLayers {
+    final List<AnnotationLayerState> list = <AnnotationLayerState>[];
+    final int shown = _shownPages;
+    for (int p = _page; p < _page + shown; p++) {
+      final AnnotationLayerState? s = _layerKeys[p]?.currentState;
+      if (s != null) {
+        list.add(s);
+      }
+    }
+    return list;
+  }
+
+  /// 优先取最近落笔的那一页；还没落过笔就取当前主页面。
+  AnnotationLayerState? get _activeLayer {
+    final int? p = _activeLayerPage;
+    if (p != null) {
+      final AnnotationLayerState? s = _layerKeys[p]?.currentState;
+      if (s != null) {
+        return s;
+      }
+    }
+    return _currentLayer;
+  }
+
+  void _undoVisible() {
+    final AnnotationLayerState? a = _activeLayer;
+    if (a?.canUndo ?? false) {
+      a!.undo();
+      return;
+    }
+    for (final AnnotationLayerState s in _visibleLayers) {
+      if (s.canUndo) {
+        s.undo();
+        return;
+      }
+    }
+  }
+
+  void _redoVisible() {
+    final AnnotationLayerState? a = _activeLayer;
+    if (a?.canRedo ?? false) {
+      a!.redo();
+      return;
+    }
+    for (final AnnotationLayerState s in _visibleLayers) {
+      if (s.canRedo) {
+        s.redo();
+        return;
+      }
+    }
+  }
+
+  void _deleteSelectedVisible() {
+    final AnnotationLayerState? a = _activeLayer;
+    if (a?.hasSelection ?? false) {
+      a!.deleteSelected();
+      return;
+    }
+    for (final AnnotationLayerState s in _visibleLayers) {
+      if (s.hasSelection) {
+        s.deleteSelected();
+        return;
+      }
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     // 翻页滑动：180ms 太急、300ms 又拖，240ms 接近纸页推过去的手感。
-    _flipCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-      value: 1,
-    )..addStatusListener((AnimationStatus s) {
-        if (s == AnimationStatus.completed && mounted) {
-          setState(() => _flipFrom = null);
-        }
-      });
+    _flipCtrl =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 240),
+          value: 1,
+        )..addStatusListener((AnimationStatus s) {
+          if (s == AnimationStatus.completed && mounted) {
+            setState(() => _flipFrom = null);
+          }
+        });
     _zoomCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -324,6 +395,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         _flipFrom = null;
       }
       _page = target;
+      _activeLayerPage = null;
       _zoom = 1.0;
       _transform.value = Matrix4.identity();
     });
@@ -368,10 +440,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     final List<PenPreset> next = List<PenPreset>.of(_presets);
-    next[index] = PenPreset(
-      colorValue: _color.toARGB32(),
-      width: _widthValue,
-    );
+    next[index] = PenPreset(colorValue: _color.toARGB32(), width: _widthValue);
     setState(() {
       _presets = next;
       _presetIndex = index;
@@ -419,7 +488,14 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _confirmClear() async {
-    final AnnotationLayerState? layer = _currentLayer;
+    // 双页摊开时两页都是当前画面：清屏要两页一起清，
+    // 不能只认左页（在右页写字时清屏按钮会像没反应）。
+    final List<AnnotationLayerState> targets = _visibleLayers
+        .where((AnnotationLayerState s) => !s.isEmpty)
+        .toList();
+    if (targets.isEmpty) {
+      return;
+    }
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
@@ -438,7 +514,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       ),
     );
     if (ok == true) {
-      layer?.clear();
+      for (final AnnotationLayerState s in targets) {
+        if (s.mounted) {
+          s.clear();
+        }
+      }
     }
   }
 
@@ -532,7 +612,12 @@ class _ReaderScreenState extends State<ReaderScreen>
               if (_chromeVisible) ..._buildOverlays(),
               // 全屏时侧栏浮在页面右边，不压缩书页大小。
               if (!_chromeVisible && _stripOpen)
-                Positioned(top: 0, right: 0, bottom: 0, child: _buildSideStrip(floating: true)),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _buildSideStrip(floating: true),
+                ),
             ],
           ),
         ),
@@ -911,6 +996,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                     setState(() {});
                   }
                 },
+                onActivated: () {
+                  _activeLayerPage = page;
+                },
               ),
             ),
           ],
@@ -935,7 +1023,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-/// 细条 / 面板 / 顶栏的展示顺序：常用工具排前面，常用的一眼能点到。
+  /// 细条 / 面板 / 顶栏的展示顺序：常用工具排前面，常用的一眼能点到。
   static const List<ReaderTool> _toolOrder = <ReaderTool>[
     ReaderTool.hand,
     ReaderTool.pen,
@@ -993,7 +1081,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-/// 浮在书页上的两处东西：左上角「⋯」小按钮（点开一排功能键）和顶部正中的工具条。
+  /// 浮在书页上的两处东西：左上角「⋯」小按钮（点开一排功能键）和顶部正中的工具条。
   List<Widget> _buildOverlays() {
     return <Widget>[
       // 右上角快捷钮：点一下弹出右侧整本缩略图（胶卷条）。展开时侧栏自己带「收起」，这里就不重复显示。
@@ -1001,10 +1089,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         Positioned(
           right: 12,
           top: 8,
-          child: SafeArea(
-            bottom: false,
-            child: _buildStripButton(),
-          ),
+          child: SafeArea(bottom: false, child: _buildStripButton()),
         ),
       // 工具条放在顶部正中间，原来显示页码的位置。
       Positioned(
@@ -1096,7 +1181,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   /// 平时写字时唯一的常驻条：手、笔、橡皮、荧光笔 + 当前颜色 + 撤销 + 展开。
   Widget _buildToolPill() {
-    final AnnotationLayerState? layer = _currentLayer;
+    final List<AnnotationLayerState> layers = _visibleLayers;
+    final bool canUndo = layers.any((AnnotationLayerState s) => s.canUndo);
+    final bool hasInk = layers.any((AnnotationLayerState s) => !s.isEmpty);
     return _glass(
       radius: 19,
       child: SizedBox(
@@ -1129,16 +1216,14 @@ class _ReaderScreenState extends State<ReaderScreen>
                 tooltip: '撤销',
                 icon: Icons.undo,
                 compact: true,
-                onTap: (layer?.canUndo ?? false)
-                    ? () => _currentLayer?.undo()
-                    : null,
+                onTap: canUndo ? _undoVisible : null,
               ),
-              // 一键清屏：不用展开面板也能点到，清之前会弹一次确认。
+              // 一键清屏：双页摊开时两页一起清，清之前会弹一次确认。
               _IconAction(
-                tooltip: '清空本页批注',
+                tooltip: '清空本屏批注',
                 icon: Icons.layers_clear_outlined,
                 compact: true,
-                onTap: (layer?.isEmpty ?? true) ? null : _confirmClear,
+                onTap: hasInk ? _confirmClear : null,
               ),
               _IconAction(
                 tooltip: '展开全部工具',
@@ -1157,7 +1242,13 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   /// 展开后的完整面板：9 种工具、预设笔、6 色、笔宽、撤销/重做/清空、防误触、收起。
   Widget _buildToolPanel() {
-    final AnnotationLayerState? layer = _currentLayer;
+    final List<AnnotationLayerState> layers = _visibleLayers;
+    final bool canUndo = layers.any((AnnotationLayerState s) => s.canUndo);
+    final bool canRedo = layers.any((AnnotationLayerState s) => s.canRedo);
+    final bool hasSelection = layers.any(
+      (AnnotationLayerState s) => s.hasSelection,
+    );
+    final bool hasInk = layers.any((AnnotationLayerState s) => !s.isEmpty);
     return _glass(
       radius: 28,
       child: SizedBox(
@@ -1204,7 +1295,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                         color: c,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: _color == c ? AppTheme.accent : AppTheme.border,
+                          color: _color == c
+                              ? AppTheme.accent
+                              : AppTheme.border,
                           width: _color == c ? 3 : 1,
                         ),
                       ),
@@ -1237,32 +1330,28 @@ class _ReaderScreenState extends State<ReaderScreen>
                 ),
               ),
               const _VDivider(),
-              if (layer?.hasSelection ?? false) ...<Widget>[
+              if (hasSelection) ...<Widget>[
                 _IconAction(
                   tooltip: '删除选中',
                   icon: Icons.delete_outline,
-                  onTap: () => _currentLayer?.deleteSelected(),
+                  onTap: _deleteSelectedVisible,
                 ),
                 const _VDivider(),
               ],
               _IconAction(
                 tooltip: '撤销',
                 icon: Icons.undo,
-                onTap: (layer?.canUndo ?? false)
-                    ? () => _currentLayer?.undo()
-                    : null,
+                onTap: canUndo ? _undoVisible : null,
               ),
               _IconAction(
                 tooltip: '重做',
                 icon: Icons.redo,
-                onTap: (layer?.canRedo ?? false)
-                    ? () => _currentLayer?.redo()
-                    : null,
+                onTap: canRedo ? _redoVisible : null,
               ),
               _IconAction(
-                tooltip: '清空本页',
+                tooltip: '清空本屏批注',
                 icon: Icons.layers_clear_outlined,
-                onTap: (layer?.isEmpty ?? true) ? null : _confirmClear,
+                onTap: hasInk ? _confirmClear : null,
               ),
               _IconAction(
                 tooltip: _allowFingerDrawing ? '已允许手指/鼠标书写' : '仅触控笔书写',
@@ -1313,9 +1402,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     setState(() => _stripOpen = true);
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _scrollStripTo(_page),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollStripTo(_page));
   }
 
   /// 把缩略图列表滚到某页附近，上下都留空，方便接着翻。
@@ -1602,8 +1689,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       backgroundColor: Colors.white,
     );
   }
-
-  }
+}
 
 class _ToolButton extends StatelessWidget {
   const _ToolButton({
@@ -1692,8 +1778,8 @@ class _IconAction extends StatelessWidget {
         color: active
             ? AppTheme.accent
             : (onTap == null
-                ? AppTheme.textSecondary.withValues(alpha: 0.4)
-                : null),
+                  ? AppTheme.textSecondary.withValues(alpha: 0.4)
+                  : null),
       ),
     );
   }
