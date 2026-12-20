@@ -64,6 +64,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   static const Color _yellow = Color(0xFFFFD426);
 
   CameraController? _controller;
+  CameraDescription? _cameraTarget;
   String? _cameraError;
   bool _torchOn = false;
   bool _blackWhite = false;
@@ -110,10 +111,52 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     final CameraController? ctrl = _controller;
     _controller = null;
     if (ctrl != null) {
-      ctrl.stopImageStream().catchError((Object _) {});
+      if (ctrl.value.isStreamingImages) {
+        ctrl.stopImageStream().catchError((Object _) {});
+      }
       ctrl.dispose();
     }
     super.dispose();
+  }
+
+  /// 打开常驻的预览/实时找边相机（high 档，iOS 约 720p）。
+  ///
+  /// iOS 最高分辨率 max 档每帧是 8~12MP 大图，逐帧送回 Dart 做实时找边会爆内存，
+  /// 所以预览只用 high 档跑实时找边；真正按快门时再临时切到 max 档拍成片。
+  Future<void> _openLiveController(CameraDescription target) async {
+    final bool isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+    final CameraController ctrl = CameraController(
+      target,
+      ResolutionPreset.high,
+      enableAudio: false,
+      // iOS 取景纹理走 BGRA；Android 用 YUV 亮度平面，省流量不闪退。
+      imageFormatGroup: isIOS
+          ? ImageFormatGroup.bgra8888
+          : ImageFormatGroup.yuv420,
+    );
+    await ctrl.initialize();
+    if (!mounted) {
+      await ctrl.dispose();
+      return;
+    }
+    _controller = ctrl;
+    _liveDetect = true;
+    try {
+      await ctrl.startImageStream(_onCameraFrame);
+    } catch (_) {
+      // 个别设备不支持实时预览帧：仍可手动按快门拍照。
+      _liveDetect = false;
+    }
+    if (_torchOn) {
+      try {
+        await ctrl.setFlashMode(FlashMode.torch);
+      } catch (_) {
+        // 没有闪光灯的设备忽略即可。
+      }
+    }
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _initCamera() async {
@@ -132,39 +175,8 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
           break;
         }
       }
-      // iOS 用最高分辨率拍成片：以前用 high 实际只有 720p，试卷小字会糊。
-      // max 预设下每帧是 8~12MP 大图，不能再逐帧送回 Dart 做实时找边（内存/CPU 会爆），
-      // 所以 iOS 关掉实时流，纸张四角改由成片上的 Vision 自动检测（见 material_library）。
-      final bool hiRes = defaultTargetPlatform == TargetPlatform.iOS;
-      final CameraController ctrl = CameraController(
-        target,
-        hiRes ? ResolutionPreset.max : ResolutionPreset.high,
-        enableAudio: false,
-        // iOS 取景纹理走 BGRA；Android 用 YUV 亮度平面，省流量不闪退。
-        imageFormatGroup: hiRes
-            ? ImageFormatGroup.bgra8888
-            : ImageFormatGroup.yuv420,
-      );
-      await ctrl.initialize();
-      if (!mounted) {
-        await ctrl.dispose();
-        return;
-      }
-      _controller = ctrl;
-      if (hiRes) {
-        _liveDetect = false;
-        _autoCapture = false;
-      } else {
-        try {
-          await ctrl.startImageStream(_onCameraFrame);
-        } catch (_) {
-          // 个别设备不支持实时预览帧：仍可手动按快门拍照。
-          _liveDetect = false;
-        }
-      }
-      if (mounted) {
-        setState(() {});
-      }
+      _cameraTarget = target;
+      await _openLiveController(target);
     } on CameraException catch (e) {
       if (mounted) {
         setState(() => _cameraError = _cameraErrorMessage(e));
@@ -354,7 +366,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     final List<Offset>? manualQuad = _quadEdited ? _quad : null;
     final double frameAspect = _frameAspect;
     try {
-      final XFile file = await ctrl.takePicture();
+      final XFile file = await _takePhoto();
       if (!mounted) {
         return;
       }
@@ -369,6 +381,8 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         _capturing = false;
         _flash = true;
         _lastCapture = DateTime.now();
+        _quad = null;
+        _lastSeen = null;
         _stableQuad = null;
         _stableSince = null;
         _quadEdited = false;
@@ -394,6 +408,84 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
           _capturing = false;
           _error = '拍照失败：$e';
         });
+      }
+    }
+  }
+
+  /// 拍一张成片。
+  ///
+  /// iOS 上预览相机跑在 high 档做实时找边；按快门时临时换成 max 档相机拍
+  /// 最高分辨率成片（试卷小字才清楚），拍完再切回 high 档恢复实时找边。
+  Future<XFile> _takePhoto() async {
+    final CameraDescription? target = _cameraTarget;
+    final bool useMaxSwap =
+        defaultTargetPlatform == TargetPlatform.iOS && target != null;
+    if (!useMaxSwap) {
+      final CameraController? ctrl = _controller;
+      if (ctrl == null || !ctrl.value.isInitialized) {
+        throw CameraException('CameraNotReady', '相机还没准备好');
+      }
+      return ctrl.takePicture();
+    }
+
+    final CameraController? live = _controller;
+    _controller = null;
+    if (mounted) {
+      setState(() {});
+    }
+    if (live != null) {
+      if (live.value.isStreamingImages) {
+        try {
+          await live.stopImageStream();
+        } catch (_) {
+          // 停流失败不挡拍照。
+        }
+      }
+      await live.dispose();
+    }
+    // 等系统把摄像头会话释放干净，再开 max 档，避免两个会话抢摄像头。
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+
+    CameraController? hi;
+    try {
+      hi = CameraController(
+        target,
+        ResolutionPreset.max,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.bgra8888,
+      );
+      await hi.initialize();
+      if (mounted) {
+        setState(() => _controller = hi);
+      }
+      if (_torchOn) {
+        try {
+          await hi.setFlashMode(FlashMode.torch);
+        } catch (_) {
+          // 没有闪光灯的设备忽略即可。
+        }
+      }
+      // 给自动曝光一点稳定时间，避免切档后第一帧偏暗。
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      return await hi.takePicture();
+    } finally {
+      _controller = null;
+      if (hi != null) {
+        try {
+          await hi.dispose();
+        } catch (_) {
+          // 已释放则忽略。
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (mounted) {
+        try {
+          await _openLiveController(target);
+        } catch (e) {
+          if (mounted) {
+            setState(() => _error = '恢复实时取景失败：$e');
+          }
+        }
       }
     }
   }
