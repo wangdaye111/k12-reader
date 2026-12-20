@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/book.dart';
 import 'material_storage.dart';
+import 'native_scan_enhancer.dart';
 import 'scan_enhancer.dart';
 import 'vision_quad_detector.dart';
 
@@ -94,8 +95,19 @@ class MaterialLibrary {
           }
         }
         // 拍完直接用成扫描件：自动裁正、去阴影。
-        // 黑白走二值化扫描件，超清走彩色去阴影提亮；识别不出纸张时按原图存。
-        final Uint8List? scanned = await compute(_scanTask, <String, Object?>{
+        // iOS 优先交给苹果原生 Vision + Core Image 处理（透视拉正、提白、锐化）；
+        // 原生不可用/失败再退回纯 Dart 的 ScanEnhancer，原图始终兜底。
+        Uint8List? scanned;
+        if (NativeScanEnhancer.isSupported) {
+          scanned = await NativeScanEnhancer.enhanceFile(
+            path: group[i].path,
+            blackWhite: bw,
+            manualQuad: manualQuad,
+            frameAspect: frameAspect,
+            visionQuad: visionQuad,
+          );
+        }
+        scanned ??= await compute(_scanTask, <String, Object?>{
           'bytes': bytes,
           'bw': bw,
           'quad': manualQuad,
